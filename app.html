@@ -162,6 +162,7 @@
   .tag.drive.on { background: #18364a; color: #8fd3ff; }
   .tag.remote.on { background: #2d2843; color: #c9b8ff; }
   .tag.buffer.on { background: #1c382d; color: #8ce1b5; }
+  .tag.audio.on { background: #33243f; color: #e3b5ff; }
 
   main {
     grid-area: main;
@@ -448,7 +449,7 @@
     <input type="file" id="dirInput" webkitdirectory directory multiple>
   </label>
   <label class="btn compact-secondary">Pick files
-    <input type="file" id="fileInput" multiple accept="video/*,.vtt,.srt,.json,.txt">
+    <input type="file" id="fileInput" multiple accept="video/*,.mp3,audio/mpeg,.vtt,.srt,.json,.txt">
   </label>
   <button id="ytAdd" title="Play a YouTube, Google Drive, or direct video link"><span class="desktop-label">＋ Add link</span><span class="mobile-label">＋ Link</span></button>
   <button id="metaBuild" class="compact-secondary" title="Build a metadata .json file">✎ New metadata</button>
@@ -507,6 +508,7 @@
       <summary>File naming and sidecars</summary>
       <div>Give related files the same base name:<br>
         • <code>talk.mp4</code> — video<br>
+        • <code>talk.mp3</code> — audio, played when there is no <code>talk.mp4</code><br>
         • <code>talk.vtt</code> / <code>talk.srt</code> — subtitles<br>
         • <code>talk.json</code> / <code>talk.txt</code> — metadata<br><br>
         For linked videos, the base name is the YouTube/Drive ID or remote filename. <b>New metadata</b> can apply directly to the current video.
@@ -631,6 +633,8 @@
 
 <script>
 const videoExts = ['mp4','webm','m4v','ogv','ogg','mov','mkv','avi'];
+// Audio is a fallback: talk.mp3 plays only when there is no talk.mp4 (or other video) beside it.
+const audioExts = ['mp3'];
 const $ = id => document.getElementById(id);
 const video = $('video');
 const metaEl = $('meta');
@@ -728,7 +732,8 @@ function indexFiles(fileList){
   }
   const videos = [], orphans = [];
   for (const g of groups.values()){
-    const vext = videoExts.find(e => g.exts[e]);
+    const videoExt = videoExts.find(e => g.exts[e]);
+    const vext = videoExt || audioExts.find(e => g.exts[e]);
     const vtt = g.exts['vtt'] || g.exts['srt'] || null;
     const meta = g.exts['json'] || g.exts['txt'] || null;
     const metaType = g.exts['json'] ? 'json' : (g.exts['txt'] ? 'txt' : null);
@@ -736,7 +741,7 @@ function indexFiles(fileList){
       if (vtt || meta) orphans.push({ dir: g.dir, base: g.base, vtt, meta, metaType });
       continue;
     }
-    videos.push({ name: g.base, dir: g.dir, video: g.exts[vext], vtt, meta, metaType });
+    videos.push({ name: g.base, dir: g.dir, video: g.exts[vext], audio: !videoExt, vtt, meta, metaType });
   }
   videos.sort((a,b)=> (a.dir+a.name).localeCompare(b.dir+b.name));
   return { videos, orphans };
@@ -750,7 +755,8 @@ function addFiles(fileList){
     const k = it.dir+'||'+it.name;
     if (map.has(k)){
       const e = map.get(k);
-      e.video = it.video || e.video;
+      // a video always wins over an MP3; an MP3 never replaces a video already loaded
+      if (it.video && (!it.audio || !e.video || e.audio)){ e.video = it.video; e.audio = it.audio; }
       e.vtt = it.vtt || e.vtt;
       if (it.meta){ e.meta = it.meta; e.metaType = it.metaType; }
     } else { map.set(k, it); }
@@ -772,8 +778,8 @@ function addFiles(fileList){
   if (activeIdx < 0 && items.length) load(0);
   else if (activeTouched) loadSides(items[activeIdx]);
   if (!items.length && fileList.length){
-    alert('No playable videos found — pick MP4/WebM files (or a folder containing them). ' +
-      'Subtitle (.vtt/.srt) and metadata (.json/.txt) files attach to a video with the same base name.');
+    alert('No playable videos found — pick MP4/WebM files or MP3 audio (or a folder containing them). ' +
+      'Subtitle (.vtt/.srt) and metadata (.json/.txt) files attach to a video or MP3 with the same base name.');
   }
 }
 
@@ -806,6 +812,7 @@ function renderList(){
     if (it.type === 'gdrive') addTag('drive', 'drive');
     if (it.type === 'gdrive-auth') addTag('drive', 'my drive');
     if (it.type === 'remote') addTag('remote', 'web');
+    if (it.audio) addTag('audio', '♪ mp3');
     if ((it.type === 'gdrive' || it.type === 'gdrive-auth' || it.type === 'remote') && it.buffer) addTag('buffer', 'full buffer');
     addTag('sub', it.vtt ? 'subtitles' : 'no subs', !!it.vtt);
     addTag('meta', it.meta ? ('meta·' + it.metaType) : 'no meta', !!it.meta);
@@ -1818,7 +1825,7 @@ video.addEventListener('error', () => {
     setPlaceholder('This remote URL did not return a browser-playable video. Check its access permissions, codec, and cross-site restrictions.', 'error',
       { href: it.originalUrl, label: 'Open the original URL' });
   } else {
-    setPlaceholder('Cannot play this file in Chrome (unsupported codec/format). Use MP4/H.264 or WebM.', 'error');
+    setPlaceholder('Cannot play this file in Chrome (unsupported codec/format). Use MP4/H.264, WebM, or MP3.', 'error');
   }
 });
 video.addEventListener('loadedmetadata', () => { hidePlaceholder(); if (!bufferingRemote) setLoadStatus(); });
