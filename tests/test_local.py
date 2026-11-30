@@ -1,6 +1,10 @@
 """Local file handling: indexing, playback, sidecar attach, metadata rendering."""
 
+import pathlib
+
 from conftest import add_files, demo_file
+
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 
 # minimal bytes: enough to become an item; tests that need playback use demo/
 FAKE_MP4 = (b"\x00\x00\x00\x18ftypmp42", )
@@ -81,6 +85,50 @@ def test_index_files_grouping(app):
     }""")
     assert res["v"] == [["a", True, "json"], ["b", False, "txt"]]  # json wins over txt
     assert res["o"] == ["c"]                                       # pdf is not a sidecar
+
+
+def test_mp3_is_a_fallback_when_no_video_shares_its_name(app):
+    res = app.evaluate("""() => {
+        const mk = n => new File(['x'], n);
+        const { videos, orphans } = indexFiles([
+            mk('talk.mp4'), mk('talk.mp3'), mk('talk.srt'),   // video wins
+            mk('ep1.MP3'), mk('ep1.vtt'), mk('ep1.json'),     // audio only, upper-case extension
+            mk('sub/ep2.mp3'),                                // audio in a subfolder
+        ]);
+        return { v: videos.map(v => [v.dir, v.name, v.video.name, v.audio, !!v.vtt, v.metaType]),
+                 o: orphans.map(o => o.base) };
+    }""")
+    assert res["v"] == [
+        ["", "ep1", "ep1.MP3", True, True, "json"],
+        ["sub", "ep2", "sub/ep2.mp3", True, False, None],
+        ["", "talk", "talk.mp4", False, True, None],
+    ]
+    assert res["o"] == []
+
+
+def test_video_added_later_replaces_mp3_but_not_the_reverse(app):
+    add_files(app, ("talk.mp3", "audio/mpeg", b"ID3"))
+    app.wait_for_function("items.length === 1 && items[0].audio === true")
+    assert app.locator("#list .item .tag.audio").text_content() == "♪ mp3"
+    add_files(app, fake_video("talk.mp4"))
+    app.wait_for_function("items.length === 1 && items[0].audio === false")
+    assert app.evaluate("items[0].video.name") == "talk.mp4"
+    add_files(app, ("talk.mp3", "audio/mpeg", b"ID3"))
+    app.wait_for_timeout(100)
+    assert app.evaluate("[items.length, items[0].video.name, items[0].audio]") == [1, "talk.mp4", False]
+    assert app.locator("#list .item .tag.audio").count() == 0
+
+
+def test_mp3_plays_with_subtitles_and_metadata(app):
+    add_files(app,
+              ("tone.mp3", "audio/mpeg", (FIXTURES / "tone.mp3").read_bytes()),
+              ("tone.srt", "application/x-subrip", SRT),
+              ("tone.json", "application/json", b'{"Speaker": "Audio only"}'))
+    app.wait_for_function("items.length === 1 && activeIdx === 0 && items[0].audio")
+    app.wait_for_function("video.currentTime > 0.3")
+    app.wait_for_function("document.querySelector('#subs').textContent === 'Hello SRT'")
+    assert "Audio only" in app.text_content("#meta")
+    assert app.evaluate("placeholder.classList.contains('hidden')")
 
 
 def test_adding_more_files_keeps_active_selection(app):
