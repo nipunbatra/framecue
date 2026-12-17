@@ -2,7 +2,7 @@
 #
 #   uv run --with-requirements requirements-dev.txt pytest tests/ -q
 #
-# Uses the installed Google Chrome (or Edge) via Playwright, so there is nothing
+# Uses installed Chrome, Edge, Brave on macOS or Chromium via Playwright, so there is nothing
 # to download. YouTube tests run against a mocked IFrame API (tests/fake_yt.js);
 # add --live to also exercise the real YouTube embed over the network.
 
@@ -64,7 +64,12 @@ def playwright():
 @pytest.fixture(scope="session")
 def browser(playwright):
     last = None
-    for kwargs in ({"channel": "chrome"}, {"channel": "msedge"}, {}):
+    for kwargs in (
+        {"channel": "chrome"},
+        {"channel": "msedge"},
+        {"executable_path": "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"},
+        {},
+    ):
         try:
             b = playwright.chromium.launch(headless=True, args=BROWSER_ARGS, **kwargs)
             break

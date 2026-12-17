@@ -208,7 +208,7 @@ def test_compact_mobile_header_and_clear_empty_state(app):
     app.set_viewport_size({"width": 320, "height": 680})
     assert app.locator("header").evaluate("el => el.scrollWidth <= el.clientWidth")
     assert app.evaluate("document.documentElement.scrollWidth === 320")
-    assert "Choose a video to begin" in app.text_content("#placeholder")
+    assert "Open audio or video" in app.text_content("#placeholder")
     assert not app.locator("#metaToggle").is_visible()
 
     app.click("#menuToggle")

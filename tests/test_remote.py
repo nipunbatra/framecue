@@ -119,6 +119,7 @@ def test_duplicate_remote_link_updates_buffer_preference(app):
     add_link(app, REMOTE_URL, buffer=True)
     app.wait_for_function("items[0].buffer && curObjUrl && curObjUrl.startsWith('blob:')", timeout=10_000)
     assert app.evaluate("items.length") == 1
+    assert app.locator("#list .tag.buffer").is_visible()
 
 
 def test_drop_direct_video_url(app):
