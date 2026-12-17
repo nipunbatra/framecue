@@ -32,13 +32,13 @@
   <p class="updated">Last updated: 20 July 2026</p>
   <p class="lede">FrameCue is a static, open-source browser app. It has no application server, account database, analytics, advertising, or telemetry.</p>
 
-  <div class="notice"><b>Google access is read-only.</b> The app requests the <code>drive.readonly</code> scope through Google Identity Services. It can list Drive file names and folders and download the video you choose, but it cannot upload, edit, share, or delete Drive files and does not request Gmail access.</div>
+  <div class="notice"><b>Google access is read-only.</b> The app requests the <code>drive.readonly</code> scope through Google Identity Services. It can list Drive file names and folders and download the media file you choose, but it cannot upload, edit, share, or delete Drive files and does not request Gmail access.</div>
 
   <h2>Data the app handles</h2>
   <ul>
-    <li><b>Local files:</b> videos, subtitles, and metadata you select remain inside your browser tab and are not uploaded by this app.</li>
+    <li><b>Local files:</b> audio, videos, subtitles, and metadata you select remain inside your browser tab and are not uploaded by this app.</li>
     <li><b>Public or direct links:</b> your browser connects to YouTube, Google Drive, or the URL host you supplied.</li>
-    <li><b>Private Google Drive files:</b> Google returns folder and file names, IDs, MIME types, sizes, and modification times while you browse. The app then downloads the content of the video you choose.</li>
+    <li><b>Private Google Drive files:</b> Google returns folder and file names, IDs, MIME types, sizes, and modification times while you browse. The app then downloads the content of the media file you choose.</li>
     <li><b>Preferences:</b> overlay sizes, visibility, background style, and positions are saved in local storage.</li>
   </ul>
 
@@ -49,7 +49,7 @@
   <ul>
     <li>The Google access token is held only in JavaScript memory. It is never written to local storage, a cookie, a file, or an application server.</li>
     <li>The access token disappears when the page reloads or closes, expires after Google's short lifetime, and is revoked when you choose <b>Disconnect Google Drive</b>.</li>
-    <li>A buffered Drive video remains in memory only until you replace it, disconnect Drive, reload, or close the tab.</li>
+    <li>A buffered Drive file remains in memory only until you replace it, disconnect Drive, reload, or close the tab.</li>
     <li>UI preferences remain in local storage until you clear this site's browser data.</li>
   </ul>
 
@@ -57,7 +57,7 @@
   <p>This app has no backend to receive your data. Google processes authorization and Drive API requests under the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>. YouTube and any direct media host process requests made to their services.</p>
 
   <h2>Your controls</h2>
-  <p>Use <b>Menu → Disconnect Google Drive</b> to revoke the current Google grant and remove any private buffered video from the player. You can also revoke the app from your Google Account's third-party access page, close the tab, or clear this site's browser storage.</p>
+  <p>Use <b>Menu → Disconnect Google Drive</b> to revoke the current Google grant and remove any private buffered file from the player. You can also revoke the app from your Google Account's third-party access page, close the tab, or clear this site's browser storage.</p>
 
   <h2>Google API Services policy</h2>
   <p>FrameCue's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</p>

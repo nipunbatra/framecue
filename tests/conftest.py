@@ -2,7 +2,7 @@
 #
 #   uv run --with-requirements requirements-dev.txt pytest tests/ -q
 #
-# Uses the installed Google Chrome (or Edge) via Playwright, so there is nothing
+# Uses installed Chrome, Edge, Brave on macOS or Chromium via Playwright, so there is nothing
 # to download. YouTube tests run against a mocked IFrame API (tests/fake_yt.js);
 # add --live to also exercise the real YouTube embed over the network.
 
@@ -22,6 +22,8 @@ BROWSER_ARGS = ["--autoplay-policy=no-user-gesture-required", "--mute-audio"]
 
 
 def pytest_addoption(parser):
+    parser.addoption("--deployed", action="store_true", default=False,
+                     help="run test_release.py against the published GitHub Pages site")
     parser.addoption("--live", action="store_true", default=False,
                      help="also run tests that hit the real YouTube embed over the network")
 
@@ -64,14 +66,19 @@ def playwright():
 @pytest.fixture(scope="session")
 def browser(playwright):
     last = None
-    for kwargs in ({"channel": "chrome"}, {"channel": "msedge"}, {}):
+    for kwargs in (
+        {"channel": "chrome"},
+        {"channel": "msedge"},
+        {"executable_path": "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"},
+        {},
+    ):
         try:
             b = playwright.chromium.launch(headless=True, args=BROWSER_ARGS, **kwargs)
             break
         except Exception as e:  # channel not installed
             last = e
     else:
-        pytest.skip(f"no Chromium-based browser available ({last}); try: playwright install chromium")
+        pytest.fail(f"no Chromium-based browser available ({last}); try: playwright install chromium")
     yield b
     b.close()
 

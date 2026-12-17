@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="Play local, YouTube, Google Drive, or direct-link video with synced subtitles, metadata, and a responsive timecode overlay.">
+<meta name="description" content="Play local, YouTube, Google Drive, or direct-link audio or video with synced subtitles, metadata, and a responsive timecode overlay.">
 <meta name="theme-color" content="#12151b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='13' fill='%23171a20'/%3E%3Cpath d='M13 23h38v28H13z' fill='%236e9eea'/%3E%3Cpath d='m13 23 7-10h10l-7 10m10 0 7-10h11l-7 10' fill='none' stroke='%23edf0f5' stroke-width='5'/%3E%3Cpath d='m28 31 13 7-13 7z' fill='%2307101d'/%3E%3C/svg%3E">
 <title>FrameCue — video overlays for sharing</title>
@@ -180,6 +180,20 @@
   #ytwrap { position: absolute; inset: 0; background: #000; }
   #ytwrap iframe { width: 100%; height: 100%; display: block; }
 
+  #audioView {
+    position: absolute; inset: 0 0 76px; pointer-events: none;
+    display: grid; align-content: center; justify-items: center; gap: 12px;
+    background: radial-gradient(ellipse at center, #152438, transparent 70%);
+  }
+  #audioTitle {
+    max-width: 76%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: clamp(18px, 3.4cqw, 38px); font-weight: 600; letter-spacing: -.025em;
+  }
+  #audioState { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #a8caff; }
+  .wave { width: clamp(90px, 22cqw, 200px); height: min(12cqh,72px); color: #8ebcff; }
+  body.present #audioTitle { display: none; }
+  @container (max-height: 320px) { #audioView .wave, #audioTitle { display: none; } }
+
   /* Metadata overlay (constant) */
   #meta {
     position: absolute;
@@ -277,6 +291,12 @@
     #subs.top { top: 7%; }
   }
 
+  /* Audio controls stay visible even when the pointer is idle. */
+  #audioView:not(.hidden) ~ #subs:not(.top) { bottom: max(68px, 8%); }
+  @container (max-height: 420px) {
+    #audioView:has(~ #subs:not(:empty)) .wave { display: none; }
+  }
+
   /* Move mode: drag any overlay to reposition it (double-click to reset) */
   .stage.moving #meta, .stage.moving #clock, .stage.moving #subs {
     pointer-events: auto; cursor: move;
@@ -292,6 +312,12 @@
     pointer-events: none;
   }
   .placeholder-panel { width: min(520px, 100%); }
+  .placeholder button {
+    pointer-events: auto; padding: 10px 20px; margin: 20px 0 12px; cursor: pointer;
+    border: 0; border-radius: 8px; color: #091323; background: #a5cbff; font: inherit; font-weight: 650;
+  }
+  .placeholder button:hover { background: #c7dfff; }
+  .placeholder small { display: block; font-size: 12px; }
   .placeholder-mark {
     display: grid; width: 54px; height: 54px; margin: 0 auto 15px; place-items: center;
     border: 1px solid #354156; border-radius: 16px; color: var(--accent-strong);
@@ -316,7 +342,7 @@
   @keyframes load-sweep { from { transform: translateX(-110%); } to { transform: translateX(330%); } }
 
   /* Presentation mode: hide chrome, video fills tab */
-  body.present { grid-template-columns: 0 1fr; grid-template-rows: 0 1fr; }
+  body.present { grid-template: "main" 1fr / 1fr; }
   body.present header, body.present aside { display: none; }
   .hidden { display: none !important; }
 
@@ -441,7 +467,7 @@
 </style>
 </head>
 <body>
-<a class="skip-link" href="#stage">Skip to video</a>
+<a class="skip-link" href="#stage">Skip to player</a>
 <header>
   <h1>FrameCue</h1>
   <button id="libraryToggle" class="mobile-only" aria-controls="list" aria-expanded="false">Library</button>
@@ -449,9 +475,9 @@
     <input type="file" id="dirInput" webkitdirectory directory multiple>
   </label>
   <label class="btn compact-secondary">Pick files
-    <input type="file" id="fileInput" multiple accept="video/*,.mp3,audio/mpeg,.vtt,.srt,.json,.txt">
+    <input type="file" id="fileInput" multiple>
   </label>
-  <button id="ytAdd" title="Play a YouTube, Google Drive, or direct video link"><span class="desktop-label">＋ Add link</span><span class="mobile-label">＋ Link</span></button>
+  <button id="ytAdd" title="Play a YouTube, Google Drive, or direct media link"><span class="desktop-label">＋ Add link</span><span class="mobile-label">＋ Link</span></button>
   <button id="metaBuild" class="compact-secondary" title="Build a metadata .json file">✎ New metadata</button>
   <div class="spacer"></div>
   <button id="presentBtn" class="mobile-optional" title="Presentation mode">Present<kbd>p</kbd></button>
@@ -463,7 +489,7 @@
       <button id="driveDisconnect" class="hidden" type="button" role="menuitem"><span>Disconnect Google Drive</span><small>revoke access</small></button>
       <div class="menu-rule" role="separator"></div>
       <button id="downloadHtml" type="button" role="menuitem"><span>Download raw HTML</span><small>single-file app</small></button>
-      <button id="menuPickFiles" type="button" role="menuitem"><span>Pick individual files…</span><small>video or sidecars</small></button>
+      <button id="menuPickFiles" type="button" role="menuitem"><span>Pick individual files…</span><small>audio, video or sidecars</small></button>
       <button id="menuMetaBuild" type="button" role="menuitem"><span>New metadata…</span><small>build a JSON file</small></button>
       <button id="menuPresent" type="button" role="menuitem"><span>Presentation mode</span><small>press p to exit</small></button>
       <a href="https://nipunbatra.github.io/framecut/" target="_blank" rel="noopener noreferrer" role="menuitem"><span>FrameCut</span><small>trim Drive video</small></a>
@@ -499,24 +525,24 @@
 
 <aside id="list">
   <div class="hint">
-    <h2>Open a video</h2>
-    <p><b>Pick folder</b> loads local videos and their matching subtitle or metadata files.</p>
-    <p><b>＋ Add link</b> opens YouTube, public Drive, or direct video URLs. For a private Drive file, use <b>Menu → Open from Google Drive</b>.</p>
-    <p class="quiet">Files stay in your browser. Private Drive access is read-only: the app can browse names and folders and download the video you choose, but never Gmail or Drive changes.</p>
+    <h2>Media library</h2>
+    <p><b>Pick folder</b> pairs recordings with subtitles and metadata by filename. Video takes priority over matching audio.</p>
+    <p><b>＋ Add link</b> opens YouTube, public Drive, or direct media URLs. For a private Drive file, use <b>Menu → Open from Google Drive</b>.</p>
+    <p class="quiet">Files stay in your browser. Private Drive access is read-only: the app can browse names and folders and download the file you choose, but never Gmail or Drive changes.</p>
 
     <details>
       <summary>File naming and sidecars</summary>
       <div>Give related files the same base name:<br>
         • <code>talk.mp4</code> — video<br>
-        • <code>talk.mp3</code> — audio, played when there is no <code>talk.mp4</code><br>
+        • <code>talk.m4a</code> — audio<br>
         • <code>talk.vtt</code> / <code>talk.srt</code> — subtitles<br>
         • <code>talk.json</code> / <code>talk.txt</code> — metadata<br><br>
-        For linked videos, the base name is the YouTube/Drive ID or remote filename. <b>New metadata</b> can apply directly to the current video.
+        Use the file name for private Drive files and direct links, or the ID for YouTube and public Drive links. <b>New metadata</b> can apply directly to the current video.
       </div>
     </details>
     <details>
       <summary>More ways to add and share</summary>
-      <div>Drag files, a whole folder, or a supported video URL onto the page. For screen sharing, share the Chrome tab and enable <b>Share tab audio</b>; every overlay appears in the shared view.</div>
+      <div>Drag files, a whole folder, or a supported media URL onto the page. For screen sharing, share the Chrome tab and enable <b>Share tab audio</b>; every overlay appears in the shared view.</div>
     </details>
     <details>
       <summary>Keyboard shortcuts</summary>
@@ -543,14 +569,23 @@
   <div class="stage">
     <video id="video" controls playsinline></video>
     <div id="ytwrap" class="hidden"><div id="ytplayer"></div></div>
+    <div id="audioView" class="hidden">
+      <svg class="wave" viewBox="0 0 180 70" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round">
+        <path d="M5 33v4 M15 28v14 M25 22v26 M35 30v10 M45 16v38 M55 6v58 M65 19v32 M75 26v18 M85 14v42 M95 23v24 M105 29v12 M115 17v36 M125 10v50 M135 21v28 M145 27v16 M155 23v24 M165 29v12 M175 33v4"/>
+      </svg>
+      <div id="audioTitle"></div>
+      <div id="audioState"></div>
+    </div>
     <div id="meta"></div>
     <div id="clock" class="hide">0:00</div>
     <div id="subs"></div>
     <div id="placeholder" class="placeholder">
       <div class="placeholder-panel">
         <div class="placeholder-mark" aria-hidden="true">▶</div>
-        <strong>Choose a video to begin</strong>
-        <span>Pick a local folder, add a video link, or open a private Drive file from the menu.</span>
+        <strong>Open audio or video</strong>
+        <span>Drop files or a folder here. Matching subtitles and metadata load automatically.</span>
+        <button type="button" id="openMedia">Choose files</button>
+        <small>MP4, WebM, MPEG, MP3, AAC, M4A and more</small>
       </div>
     </div>
     <div id="loadStatus" class="hidden" role="status" aria-live="polite"><span id="loadText"></span><div id="loadBar"><span></span></div></div>
@@ -559,9 +594,9 @@
 
 <div id="sourceModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sourceTitle">
   <form id="sourceForm" class="source-modal" novalidate>
-    <h2 id="sourceTitle">Add a video link</h2>
+    <h2 id="sourceTitle">Add a media link</h2>
     <p>Paste a YouTube link, a Google Drive file link, or a direct <code>https://…/video.mp4</code> URL. Drive files must be shared as <b>Anyone with the link</b> and allow downloads.</p>
-    <label for="sourceUrl">Video URL</label>
+    <label for="sourceUrl">Media URL</label>
     <input id="sourceUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://drive.google.com/file/d/…/view" required>
     <label class="source-option">
       <input id="sourceBuffer" type="checkbox">
@@ -572,16 +607,16 @@
     <div id="sourceError" role="alert"></div>
     <div class="source-actions">
       <button id="sourceCancel" type="button">Cancel</button>
-      <button id="sourceSubmit" class="primary" type="submit">Add video</button>
+      <button id="sourceSubmit" class="primary" type="submit">Add media</button>
     </div>
   </form>
 </div>
 
 <div id="driveModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="driveTitle">
   <section class="drive-modal">
-    <h2 id="driveTitle">Open a private Drive video</h2>
-    <p>Connect a Google Account, browse your Drive folders, and choose a video. The app never requests Gmail access and cannot upload, edit, share, or delete Drive files.</p>
-    <div class="drive-scope"><b>Read-only permission:</b> browse Drive file names and folders, then download the video you choose (<code>drive.readonly</code>). The short-lived access token stays in memory and is never written to local storage.</div>
+    <h2 id="driveTitle">Open a private Drive file</h2>
+    <p>Connect a Google Account, browse your Drive folders, and choose a recording. The app never requests Gmail access and cannot upload, edit, share, or delete Drive files.</p>
+    <div class="drive-scope"><b>Read-only permission:</b> browse Drive file names and folders, then download the file you choose (<code>drive.readonly</code>). The short-lived access token stays in memory and is never written to local storage.</div>
     <div id="driveStatus" role="status" aria-live="polite">Preparing a secure Google connection…</div>
     <div class="drive-actions">
       <button id="driveCancel" type="button">Cancel</button>
@@ -595,8 +630,8 @@
   <section class="drive-browser-modal">
     <div class="drive-browser-head">
       <div>
-        <h2 id="driveBrowserTitle">Choose a Drive video</h2>
-        <p>Folders and video files only. Files larger than 1 GB cannot be buffered in this tab.</p>
+        <h2 id="driveBrowserTitle">Choose a Drive file</h2>
+        <p>Folders, audio and video files. Files larger than 1 GB cannot be buffered in this tab.</p>
       </div>
       <button id="driveBrowserClose" type="button" aria-label="Close Drive browser">✕</button>
     </div>
@@ -632,10 +667,24 @@
 </div>
 
 <script>
-const videoExts = ['mp4','webm','m4v','ogv','ogg','mov','mkv','avi'];
-// Audio is a fallback: talk.mp3 plays only when there is no talk.mp4 (or other video) beside it.
-const audioExts = ['mp3'];
+const videoExts = ['mp4','webm','m4v','ogv','mov','mkv','avi','3gp','3g2','mpg','mpeg','ts','m2ts'];
+const audioExts = ['mp3','m4a','aac','wav','flac','ogg','oga','opus','weba','m4b','mp2','aif','aiff','amr','caf','wma'];
+const sideExts = ['vtt','srt','json','txt'];
+// MPEG and Ogg can contain either kind of track. Use the MIME hint for
+// grouping and the decoded dimensions for the actual playback view.
+function mediaKind(ext, mime=''){
+  if (sideExts.includes(ext)) return null;
+  mime = (mime || '').toLowerCase();
+  if (mime.startsWith('audio/')) return 'audio';
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('application/vnd.google-apps.')) return null;
+  if (videoExts.includes(ext)) return 'video';
+  if (audioExts.includes(ext)) return 'audio';
+  return null;
+}
 const $ = id => document.getElementById(id);
+$('openMedia').onclick = () => $('fileInput').click();
+$('fileInput').accept = ['video/*','audio/*', ...[...videoExts, ...audioExts, ...sideExts].map(e => '.' + e)].join(',');
 const video = $('video');
 const metaEl = $('meta');
 const subsEl = $('subs');
@@ -669,7 +718,8 @@ let googleLibrariesPromise = null, googleTokenClient = null, googleAuthReady = f
 let googleAccessToken = null, googleTokenExpiresAt = 0;
 let googleAuthPending = false;
 
-const itemKey = it => it.key || (it.dir + '||' + it.name);
+const localKey = (dir, name) => JSON.stringify([dir, name]);
+const itemKey = it => it.key || localKey(it.dir, it.name);
 
 function hasGoogleToken(){ return !!googleAccessToken && Date.now() < googleTokenExpiresAt; }
 
@@ -726,22 +776,31 @@ function indexFiles(fileList){
   for (const f of fileList){
     const path = f.webkitRelativePath || f.name;
     const {dir, base, ext} = baseSplit(path);
-    const key = dir + '||' + base;
-    if (!groups.has(key)) groups.set(key, {dir, base, exts:{}});
-    groups.get(key).exts[ext] = f;
+    const key = localKey(dir, base);
+    const kind = mediaKind(ext, f.type);
+    if (!kind && !sideExts.includes(ext)) continue;
+    if (!groups.has(key)) groups.set(key, {dir, base, exts:Object.create(null), rank:Infinity});
+    const g = groups.get(key);
+    if (!kind){ g.exts[ext] = f; continue; }
+    const formats = kind === 'video' ? videoExts : audioExts;
+    const priority = formats.indexOf(ext);
+    const rank = (kind === 'video' ? 0 : videoExts.length + 1) + (priority < 0 ? formats.length : priority);
+    if (rank <= g.rank){
+      g.rank = rank;
+      g.file = f;
+      g.audio = kind === 'audio';
+    }
   }
   const videos = [], orphans = [];
   for (const g of groups.values()){
-    const videoExt = videoExts.find(e => g.exts[e]);
-    const vext = videoExt || audioExts.find(e => g.exts[e]);
     const vtt = g.exts['vtt'] || g.exts['srt'] || null;
     const meta = g.exts['json'] || g.exts['txt'] || null;
     const metaType = g.exts['json'] ? 'json' : (g.exts['txt'] ? 'txt' : null);
-    if (!vext){
+    if (!g.file){
       if (vtt || meta) orphans.push({ dir: g.dir, base: g.base, vtt, meta, metaType });
       continue;
     }
-    videos.push({ name: g.base, dir: g.dir, video: g.exts[vext], audio: !videoExt, vtt, meta, metaType });
+    videos.push({ name: g.base, dir: g.dir, video: g.file, audio: g.audio, vtt, meta, metaType });
   }
   videos.sort((a,b)=> (a.dir+a.name).localeCompare(b.dir+b.name));
   return { videos, orphans };
@@ -751,21 +810,31 @@ function addFiles(fileList){
   const { videos, orphans } = indexFiles(fileList);
   // merge with existing by dir+name (so dropping more files augments)
   const map = new Map(items.map(i => [itemKey(i), i]));
+  const activeFile = items[activeIdx]?.video;
+  let activeTouched = false;
   for (const it of videos){
-    const k = it.dir+'||'+it.name;
+    const k = itemKey(it);
     if (map.has(k)){
       const e = map.get(k);
-      // a video always wins over an MP3; an MP3 never replaces a video already loaded
-      if (it.video && (!it.audio || !e.video || e.audio)){ e.video = it.video; e.audio = it.audio; }
+      if (k === curKey && (it.vtt || it.meta)) activeTouched = true;
+      if (!it.audio || e.audio || e.failedMpeg){
+        e.video = it.video;
+        e.audio = it.audio;
+        e.failedMpeg = false;
+      }
       e.vtt = it.vtt || e.vtt;
       if (it.meta){ e.meta = it.meta; e.metaType = it.metaType; }
     } else { map.set(k, it); }
   }
   // sidecars with no same-named video attach to an existing item by base name —
   // adds subs/meta to an already-loaded video or a YouTube item (whose name is the video ID)
-  let activeTouched = false;
+  // Only use the bare filename when there is one unambiguous target.
+  const byName = new Map();
+  if (orphans.length) for (const it of map.values()){
+    byName.set(it.name, byName.has(it.name) ? null : it);
+  }
   for (const o of orphans){
-    const t = map.get(o.dir+'||'+o.base) || [...map.values()].find(it => it.name === o.base);
+    const t = map.get(localKey(o.dir, o.base)) || byName.get(o.base);
     if (!t) continue;
     if (o.vtt) t.vtt = o.vtt;
     if (o.meta){ t.meta = o.meta; t.metaType = o.metaType; }
@@ -776,17 +845,18 @@ function addFiles(fileList){
   activeIdx = curKey ? items.findIndex(it => itemKey(it) === curKey) : -1;
   renderList();
   if (activeIdx < 0 && items.length) load(0);
+  else if (activeIdx >= 0 && activeFile !== items[activeIdx].video) load(activeIdx);
   else if (activeTouched) loadSides(items[activeIdx]);
   if (!items.length && fileList.length){
-    alert('No playable videos found — pick MP4/WebM files or MP3 audio (or a folder containing them). ' +
-      'Subtitle (.vtt/.srt) and metadata (.json/.txt) files attach to a video or MP3 with the same base name.');
+    alert('No playable videos or audio found. Pick a media file such as MP4, MPEG, M4A, AAC or MP3 (or a folder containing them). ' +
+      'Subtitle (.vtt/.srt) and metadata (.json/.txt) files attach to a media file with the same base name.');
   }
 }
 
 function renderList(){
   if (!items.length){ return; }
   const multiDir = new Set(items.map(it => it.dir)).size > 1;
-  listEl.replaceChildren();
+  const rows = document.createDocumentFragment();
   items.forEach((it, i) => {
     const div = document.createElement('div');
     div.className = 'item' + (i===activeIdx ? ' active' : '');
@@ -812,14 +882,18 @@ function renderList(){
     if (it.type === 'gdrive') addTag('drive', 'drive');
     if (it.type === 'gdrive-auth') addTag('drive', 'my drive');
     if (it.type === 'remote') addTag('remote', 'web');
-    if (it.audio) addTag('audio', '♪ mp3');
+    if (it.audio){
+      const format = it.video ? baseSplit(it.video.name).ext : it.format;
+      addTag('audio', '♪ ' + (format || 'audio'));
+    }
     if ((it.type === 'gdrive' || it.type === 'gdrive-auth' || it.type === 'remote') && it.buffer) addTag('buffer', 'full buffer');
     addTag('sub', it.vtt ? 'subtitles' : 'no subs', !!it.vtt);
     addTag('meta', it.meta ? ('meta·' + it.metaType) : 'no meta', !!it.meta);
     div.appendChild(tags);
     div.onclick = () => { load(i); setLibraryOpen(false); };
-    listEl.appendChild(div);
+    rows.appendChild(div);
   });
+  listEl.replaceChildren(rows);
 }
 
 /* ---------- VTT parsing & sync ---------- */
@@ -861,19 +935,29 @@ function renderSubs(txt){
     subsEl.appendChild(span);
   });
 }
+let cueEnds = [];
+function cueAt(t){
+  let lo = 0, hi = cues.length;
+  while (lo < hi){
+    const mid = (lo + hi) >>> 1;
+    if (cueEnds[mid] < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return cues[lo]?.start <= t ? cues[lo] : null;
+}
 function tick(){
   try {
     if (showClock && activeIdx >= 0){
-      const tc = fmtTime(curTime()) + '|' + fmtTime(curDur());
+      const now = fmtTime(curTime()), duration = fmtTime(curDur());
+      const tc = now + '|' + duration;
       if (tc !== lastClock){
-        clockEl.innerHTML = fmtTime(curTime()) +
-          ' <span class="dur">/ ' + fmtTime(curDur()) + '</span>';
+        clockEl.innerHTML = now + ' <span class="dur">/ ' + duration + '</span>';
         lastClock = tc;
       }
     }
     if (showSubs && cues.length){
       const t = curTime();
-      const cue = cues.find(c => t >= c.start && t <= c.end);
+      const cue = cueAt(t);
       const txt = cue ? cue.text : '';
       if (txt !== lastCueText){
         renderSubs(txt);
@@ -914,8 +998,11 @@ let curMetaText = null, curMetaType = null;
 function updateClockVisibility(){
   clockEl.classList.toggle('hide', !(showClock && activeIdx >= 0));
 }
+let sideGeneration = 0;
 async function loadSides(it){
-  const key = itemKey(it);
+  const generation = ++sideGeneration;
+  curMetaText = null; curMetaType = null;
+  renderMeta(null, null);
   cues = [];
   lastCueText = null;
   subsEl.innerHTML = '';
@@ -923,14 +1010,15 @@ async function loadSides(it){
   if (it.vtt){
     try { newCues = parseVTT(await it.vtt.text()); } catch(e){ console.warn('subtitle parse failed', e); }
   }
-  if (key !== curKey) return;   // user switched items while the file was being read
+  if (generation !== sideGeneration) return;   // user switched items while the file was being read
   cues = newCues;
-
-  curMetaText = null; curMetaType = null;
+  // Prefix maxima keep the earliest matching subtitle even for overlapping cues.
+  let latest = 0;
+  cueEnds = cues.map(c => latest = Math.max(latest, c.end));
   if (it.meta){
     try {
       const text = await it.meta.text();
-      if (key !== curKey) return;
+      if (generation !== sideGeneration) return;
       curMetaText = text;
       curMetaType = it.metaType;
     } catch(e){ console.warn('metadata read failed', e); }
@@ -941,6 +1029,10 @@ async function loadSides(it){
 const MAX_BUFFER_BYTES = 1024 * 1024 * 1024; // protect the tab from accidental multi-GB allocations
 function releaseObjectUrl(){
   if (curObjUrl){ URL.revokeObjectURL(curObjUrl); curObjUrl = null; }
+}
+function clearAudioView(){
+  $('audioView').classList.add('hidden');
+  $('audioTitle').textContent = '';
 }
 function prepareHtmlVideo(){
   stopYouTube();
@@ -998,7 +1090,7 @@ async function bufferRemoteSource(it, generation){
       signal: remoteController.signal,
       onProgress: (received, total) => {
         const amount = total ? Math.round(received / total * 100) : null;
-        setLoadStatus(total ? `Buffering remote video… ${amount}%` : `Buffering remote video… ${formatBytes(received)}`, amount);
+        setLoadStatus(total ? `Buffering remote media… ${amount}%` : `Buffering remote media… ${formatBytes(received)}`, amount);
       },
     });
     if (generation !== loadGeneration || itemKey(it) !== curKey) return;
@@ -1018,13 +1110,13 @@ async function bufferRemoteSource(it, generation){
 async function bufferAuthenticatedDriveSource(it, generation){
   if (!hasGoogleToken()){
     setLoadStatus();
-    setPlaceholder('Google Drive access has expired. Open the menu and reconnect Drive to load this private video.', 'error');
+    setPlaceholder('Google Drive access has expired. Open the menu and reconnect Drive to load this private file.', 'error');
     updateDriveMenu();
     return;
   }
   remoteController = new AbortController();
   bufferingRemote = true;
-  setLoadStatus('Securely buffering the selected Drive video…');
+  setLoadStatus('Securely buffering the selected Drive file…');
   try {
     const { blob, received } = await fetchBufferedMedia(it.mediaUrl, {
       signal: remoteController.signal,
@@ -1032,7 +1124,7 @@ async function bufferAuthenticatedDriveSource(it, generation){
       fallbackType: it.mimeType || 'video/mp4',
       onProgress: (received, total) => {
         const amount = total ? Math.round(received / total * 100) : null;
-        setLoadStatus(total ? `Buffering private Drive video… ${amount}%` : `Buffering private Drive video… ${formatBytes(received)}`, amount);
+        setLoadStatus(total ? `Buffering private Drive file… ${amount}%` : `Buffering private Drive file… ${formatBytes(received)}`, amount);
       },
     });
     if (generation !== loadGeneration || itemKey(it) !== curKey) return;
@@ -1048,7 +1140,7 @@ async function bufferAuthenticatedDriveSource(it, generation){
     setPlaceholder(
       e.status === 401 || e.status === 403
         ? 'Google Drive access expired or this file was not granted to the app. Reconnect and choose the file again.'
-        : 'Could not buffer this private Drive video: ' + e.message,
+        : 'Could not buffer this private Drive file: ' + e.message,
       'error'
     );
   } finally {
@@ -1071,7 +1163,9 @@ async function load(i){
   setLoadStatus();
   activeIdx = i;
   curKey = itemKey(it);
-  renderList();
+  listEl.querySelector('.active')?.classList.remove('active');
+  listEl.children[i]?.classList.add('active');
+  clearAudioView();
   hidePlaceholder();
   lastClock = null;
   updateClockVisibility();
@@ -1094,7 +1188,7 @@ async function load(i){
     prepareHtmlVideo();
     if (it.buffer) bufferRemoteSource(it, generation);
     else {
-      setLoadStatus(it.type === 'gdrive' ? 'Connecting to Google Drive…' : 'Loading remote video…');
+      setLoadStatus(it.type === 'gdrive' ? 'Connecting to Google Drive…' : 'Loading remote media…');
       playHtmlSource(it.mediaUrl);
     }
   } else {
@@ -1190,6 +1284,7 @@ function addParsedSource(source, buffer=false){
       try { host = new URL(source.url).hostname; } catch(e){}
       items.push({
         key: 'remote||' + source.url, name: source.name, dir: host, type: 'remote',
+        format: baseSplit(new URL(source.url).pathname).ext,
         mediaUrl: source.url, originalUrl: source.url, buffer,
         video: null, vtt: null, meta: null, metaType: null,
       });
@@ -1197,6 +1292,7 @@ function addParsedSource(source, buffer=false){
   }
   items.sort((a,b)=> (a.dir+a.name).localeCompare(b.dir+b.name));
   idx = items.findIndex(it => itemKey(it) === (source.type === 'gdrive' ? 'gdrive||' + source.id : 'remote||' + source.url));
+  renderList();
   load(idx);
 }
 
@@ -1284,6 +1380,7 @@ function addYouTube(id){
     items.sort((a,b)=> (a.dir+a.name).localeCompare(b.dir+b.name));
     idx = items.findIndex(it => it.type === 'yt' && it.ytId === id);
   }
+  renderList();
   load(idx);
 }
 
@@ -1292,8 +1389,12 @@ function curTime(){ try { return isYt() ? (ytReady ? ytPlayer.getCurrentTime() :
 function curDur(){ try { return isYt() ? (ytReady ? ytPlayer.getDuration() : 0) : video.duration; } catch(e){ return 0; } }
 
 /* ---------- controls ---------- */
-$('dirInput').onchange = e => addFiles(e.target.files);
-$('fileInput').onchange = e => addFiles(e.target.files);
+for (const input of [$('dirInput'), $('fileInput')]){
+  input.onchange = () => {
+    addFiles(input.files);
+    input.value = '';  // allow re-selecting the same path after a failed or edited file
+  };
+}
 const sourceModal = $('sourceModal'), sourceForm = $('sourceForm'), sourceUrl = $('sourceUrl');
 const sourceError = $('sourceError'), sourceBuffer = $('sourceBuffer');
 let sourceLastFocus = null;
@@ -1320,7 +1421,7 @@ sourceForm.addEventListener('submit', e => {
   e.preventDefault();
   const source = parseMediaSource(sourceUrl.value);
   if (!source){
-    sourceError.textContent = 'Use a valid YouTube link or ID, Google Drive file link, or http(s) video URL.';
+    sourceError.textContent = 'Use a valid YouTube link or ID, Google Drive file link, or http(s) media URL.';
     sourceUrl.focus();
     return;
   }
@@ -1383,7 +1484,7 @@ function updateDriveMenu(){
   if (hasGoogleToken()){
     status.textContent = 'Google Drive connected for this tab.'; status.className = 'menu-status connected';
   } else {
-    status.textContent = 'Connect Google Drive to choose a private video.'; status.className = 'menu-status';
+    status.textContent = 'Connect Google Drive to choose a private file.'; status.className = 'menu-status';
   }
   $('driveDisconnect').classList.toggle('hidden', !hasGoogleToken());
 }
@@ -1417,7 +1518,7 @@ async function openDriveModal(){
     await prepareGoogleLibraries();
     if (!driveModalOpen) return;
     driveConnect.disabled = false;
-    setDriveStatus(hasGoogleToken() ? 'Drive is connected. Continue to choose a video.' : 'Ready. Continue to choose a Google Account and one video.', 'ready');
+    setDriveStatus(hasGoogleToken() ? 'Drive is connected. Continue to choose a recording.' : 'Ready. Continue to choose a Google Account and one file.', 'ready');
     driveConnect.focus();
   } catch(e){
     if (driveModalOpen){
@@ -1472,7 +1573,7 @@ driveRetry.onclick = async () => {
   try {
     await prepareGoogleLibraries();
     if (!driveModalOpen) return;
-    driveConnect.disabled = false; setDriveStatus('Ready. Continue to choose a Google Account and one video.', 'ready');
+    driveConnect.disabled = false; setDriveStatus('Ready. Continue to choose a Google Account and one file.', 'ready');
     driveConnect.focus(); updateDriveMenu();
   } catch(e){
     setDriveStatus('Could not load Google authorization. Check your connection and retry.', 'error');
@@ -1542,11 +1643,12 @@ function driveItemButton(file, crumbs){
   const button = document.createElement('button');
   button.type = 'button'; button.className = 'drive-entry';
   const icon = document.createElement('span'); icon.className = 'entry-icon';
-  icon.textContent = file.isFolder ? '▰' : '▶'; icon.setAttribute('aria-hidden', 'true');
+  const audio = mediaKind(baseSplit(file.name).ext, file.mimeType) === 'audio';
+  icon.textContent = file.isFolder ? '▰' : audio ? '♪' : '▶'; icon.setAttribute('aria-hidden', 'true');
   const info = document.createElement('span');
   const name = document.createElement('span'); name.className = 'entry-name'; name.textContent = file.name;
   const detail = document.createElement('span'); detail.className = 'entry-detail';
-  detail.textContent = file.isFolder ? 'Folder' : (file.size ? formatBytes(file.size) : 'Video');
+  detail.textContent = file.isFolder ? 'Folder' : (file.size ? formatBytes(file.size) : audio ? 'Audio' : 'Video');
   info.append(name, detail);
   const kind = document.createElement('span'); kind.className = 'entry-kind';
   if (file.isFolder){
@@ -1554,7 +1656,7 @@ function driveItemButton(file, crumbs){
     button.onclick = () => browseDriveFolder(file.id, [...crumbs, { id: file.id, name: file.name }]);
   } else if (file.size > MAX_BUFFER_BYTES){
     kind.textContent = 'Over 1 GB'; button.disabled = true;
-    button.title = 'Download this video locally first; it is too large for the browser buffer.';
+    button.title = 'Download this file locally first; it is too large for the browser buffer.';
   } else {
     kind.textContent = 'Choose';
     button.onclick = () => {
@@ -1604,7 +1706,7 @@ async function browseDriveFolder(folderId, crumbs){
       const data = await response.json();
       for (const f of data.files || []){
         const isFolder = f.mimeType === GOOGLE_FOLDER_MIME;
-        if (!isFolder && !(f.mimeType || '').startsWith('video/')) continue;
+        if (!isFolder && !mediaKind(baseSplit(f.name || '').ext, f.mimeType)) continue;
         files.push({ id: f.id, name: (f.name || f.id).slice(0, 200), mimeType: f.mimeType,
           size: Number(f.size) || 0, sizeBytes: Number(f.size) || 0, modifiedTime: f.modifiedTime || '', isFolder });
       }
@@ -1615,11 +1717,12 @@ async function browseDriveFolder(folderId, crumbs){
     files.sort((a,b) => Number(b.isFolder) - Number(a.isFolder) || a.name.localeCompare(b.name));
     if (!files.length){
       const empty = document.createElement('div'); empty.className = 'drive-browser-empty';
-      empty.textContent = 'No folders or video files in this folder.'; driveBrowserList.appendChild(empty);
+      empty.textContent = 'No folders or media files in this folder.'; driveBrowserList.appendChild(empty);
     } else files.forEach(file => driveBrowserList.appendChild(driveItemButton(file, crumbs)));
     const folders = files.filter(f => f.isFolder).length;
-    const videos = files.length - folders;
-    setDriveBrowserStatus(`${folders} folder${folders === 1 ? '' : 's'} · ${videos} video${videos === 1 ? '' : 's'}`);
+    const audio = files.filter(f => !f.isFolder && mediaKind(baseSplit(f.name).ext, f.mimeType) === 'audio').length;
+    const videos = files.length - folders - audio;
+    setDriveBrowserStatus(`${folders} folder${folders === 1 ? '' : 's'} · ${videos} video${videos === 1 ? '' : 's'}` + (audio ? ` · ${audio} audio` : ''));
   } catch(e){
     if (e.name === 'AbortError') return;
     if (generation !== driveBrowseGeneration) return;
@@ -1644,15 +1747,17 @@ driveBrowserModal.addEventListener('click', e => { if (e.target === driveBrowser
 
 function addAuthenticatedDriveFile(doc){
   if (!doc || !doc.id) return { ok: false, error: 'Google Drive did not return a file.' };
-  if (!(doc.mimeType || '').startsWith('video/')) return { ok: false, error: 'Choose a video file from Google Drive.' };
+  const format = baseSplit(doc.name || '').ext;
+  const kind = mediaKind(format, doc.mimeType);
+  if (!kind) return { ok: false, error: 'Choose an audio or video file from Google Drive.' };
   const size = Number(doc.sizeBytes || doc.size) || 0;
-  if (size > MAX_BUFFER_BYTES) return { ok: false, error: 'This Drive video is larger than the 1 GB in-memory playback limit.' };
+  if (size > MAX_BUFFER_BYTES) return { ok: false, error: 'This Drive file is larger than the 1 GB in-memory playback limit.' };
   const filename = (doc.name || doc.id).slice(0, 160);
   const name = baseSplit(filename).base || doc.id;
   let idx = items.findIndex(it => it.type === 'gdrive-auth' && it.driveId === doc.id);
   const item = {
     key: 'gdrive-auth||' + doc.id, name, dir: 'my-drive', type: 'gdrive-auth', driveId: doc.id,
-    mimeType: doc.mimeType, sizeBytes: size, buffer: true,
+    audio: kind === 'audio', format, mimeType: doc.mimeType, sizeBytes: size, buffer: true,
     mediaUrl: 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(doc.id) + '?alt=media',
     originalUrl: doc.url || ('https://drive.google.com/file/d/' + doc.id + '/view'),
     video: null, vtt: null, meta: null, metaType: null,
@@ -1660,6 +1765,7 @@ function addAuthenticatedDriveFile(doc){
   if (idx < 0) items.push(item); else items[idx] = { ...items[idx], ...item };
   items.sort((a,b)=> (a.dir+a.name).localeCompare(b.dir+b.name));
   idx = items.findIndex(it => itemKey(it) === item.key);
+  renderList();
   load(idx);
   return { ok: true, item };
 }
@@ -1674,8 +1780,8 @@ function clearGoogleAuthorization(revoke=true){
   if (activeIdx >= 0 && items[activeIdx].type === 'gdrive-auth'){
     ++loadGeneration;
     if (remoteController) remoteController.abort();
-    prepareHtmlVideo(); releaseObjectUrl(); setLoadStatus();
-    setPlaceholder('Google Drive disconnected. Reconnect from the menu to reopen this private video.', 'error');
+    clearAudioView(); prepareHtmlVideo(); releaseObjectUrl(); setLoadStatus();
+    setPlaceholder('Google Drive disconnected. Reconnect from the menu to reopen this private file.', 'error');
   }
   updateDriveMenu();
 }
@@ -1811,24 +1917,51 @@ $('clockToggle').onclick = () => {
 };
 
 video.addEventListener('error', () => {
-  if (!video.currentSrc) return;
+  if (!video.currentSrc || !video.error) return;
+  clearAudioView();
   setLoadStatus();
   const it = items[activeIdx];
   if (it && it.type === 'gdrive'){
     setPlaceholder(
-      'Google Drive did not return playable video data. Confirm the file is an MP4 shared as “Anyone with the link” and that viewers may download it.',
+      'Google Drive did not return playable media. Confirm the file is shared as “Anyone with the link” and that viewers may download it.',
       'error', { href: it.originalUrl, label: 'Open the file in Google Drive' }
     );
   } else if (it && it.type === 'gdrive-auth'){
-    setPlaceholder('Chrome could not decode the selected Drive file. Use an MP4/H.264 or WebM video and choose it again from the menu.', 'error');
+    setPlaceholder('This browser could not decode the selected Drive file. Use MP3, WAV, H.264 MP4 or WebM and choose it again from the menu.', 'error');
   } else if (it && it.type === 'remote'){
-    setPlaceholder('This remote URL did not return a browser-playable video. Check its access permissions, codec, and cross-site restrictions.', 'error',
+    setPlaceholder('This remote URL did not return playable audio or video. Check its access permissions, codec, and cross-site restrictions.', 'error',
       { href: it.originalUrl, label: 'Open the original URL' });
   } else {
-    setPlaceholder('Cannot play this file in Chrome (unsupported codec/format). Use MP4/H.264, WebM, or MP3.', 'error');
+    const name = it?.video?.name || '';
+    // A .mpeg marked video by the OS can actually be an audio recording.
+    if (it) it.failedMpeg = /\.mpe?g$/i.test(name);
+    const advice = it?.video?.size === 0 ? 'This file is empty. Download it again.' :
+      video.error?.code === 2 ? 'Check that the file is still available and reopen it.' :
+      it?.failedMpeg ? 'This browser could not decode the MPEG file. Older MPEG codecs may need local conversion to MP3 for audio or H.264 MP4 for video.' :
+      'The file may be damaged or use an unsupported codec. Try exporting audio as MP3 or WAV, or video as H.264 MP4.';
+    setPlaceholder('Cannot play this file: ' + name + '. ' + advice, 'error');
   }
 });
-video.addEventListener('loadedmetadata', () => { hidePlaceholder(); if (!bufferingRemote) setLoadStatus(); });
+video.addEventListener('loadedmetadata', () => {
+  hidePlaceholder();
+  if (!bufferingRemote) setLoadStatus();
+  const it = items[activeIdx];
+  if (!it || isYt()) return;
+  it.failedMpeg = false;
+  const audio = video.videoWidth === 0 && video.videoHeight === 0;
+  if (audio !== !!it.audio){
+    it.audio = audio;
+    renderList();
+  }
+  $('audioView').classList.toggle('hidden', !audio);
+  $('audioTitle').textContent = audio ? it.name : '';
+});
+for (const event of ['playing','pause','ended','loadedmetadata','waiting']){
+  video.addEventListener(event, () => {
+    $('audioState').textContent = video.ended ? 'Finished' : video.paused ? 'Paused' :
+      event === 'waiting' ? 'Buffering' : 'Playing';
+  });
+}
 video.addEventListener('canplay', () => { hidePlaceholder(); if (!bufferingRemote) setLoadStatus(); });
 video.addEventListener('playing', () => { hidePlaceholder(); setLoadStatus(); });
 video.addEventListener('waiting', () => {
@@ -1941,7 +2074,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Tab') mbTrapFocus(e);
     return;
   }
-  if (e.target.tagName === 'INPUT') return;
+  if (e.target.tagName === 'INPUT' || (e.target.id === 'openMedia' && e.code === 'Space')) return;
   if (e.code === 'Space'){ e.preventDefault(); togglePlay(); return; }
   if (e.key === 'm') $('metaToggle').click();
   else if (e.key === 's') $('subToggle').click();
@@ -1963,7 +2096,16 @@ $('stage').addEventListener('click', () => setLibraryOpen(false));
 
 /* ---------- drag & drop (files or whole folders) ---------- */
 ['dragover','drop'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
-function readEntry(entry, out, path=''){
+// Read files in modest batches. Descend into directories sequentially so
+// deeply nested drops do not multiply the number of concurrent reads.
+async function readEntries(entries, out, path=''){
+  const files = entries.filter(e => e.isFile);
+  for (let i = 0; i < files.length; i += 16){
+    await Promise.all(files.slice(i, i+16).map(e => readEntry(e, out, path)));
+  }
+  for (const e of entries) if (e.isDirectory) await readEntry(e, out, path);
+}
+function readEntry(entry, out, path){
   return new Promise(resolve => {
     if (entry.isFile){
       entry.file(f => {
@@ -1974,7 +2116,7 @@ function readEntry(entry, out, path=''){
       const reader = entry.createReader();
       const batch = () => reader.readEntries(async ents => {
         if (!ents.length){ resolve(); return; }
-        for (const ent of ents) await readEntry(ent, out, path + entry.name + '/');
+        await readEntries(ents, out, path + entry.name + '/');
         batch();
       }, () => resolve());
       batch();
@@ -1987,7 +2129,7 @@ document.addEventListener('drop', async e => {
     const entries = [...dtItems].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
     if (entries.length){
       const files = [];
-      for (const ent of entries) await readEntry(ent, files);
+      await readEntries(entries, files);
       if (files.length){ addFiles(files); return; }
     }
   }

@@ -1,6 +1,6 @@
 # FrameCue
 
-Play local or linked video with **synced subtitles**, **responsive timecode**, and a **constant metadata overlay**, all rendered
+Play local or linked audio and video with **synced subtitles**, **responsive timecode**, and a **constant metadata overlay**, all rendered
 inside a single self-contained HTML file. Built for **sharing a Chrome tab** over Google Meet,
 Zoom, or any screen share — because the subtitles and metadata are drawn into the page, they
 show up in the shared view (unlike OS-level captions or a separate window).
@@ -24,8 +24,8 @@ https://github.com/nipunbatra/framecue/raw/main/demo/demo-lecture.mp4
 
 ## Features
 
-- **Auto-matched files** — pick a folder; each video finds its same-named `.vtt`/`.srt` subtitles and `.json`/`.txt` metadata.
-- **Local and linked video sources** — play local files, YouTube links, public or privately selected Google Drive videos, and direct HTTP(S) video URLs.
+- **Auto-matched files** — pick a folder; each recording finds its same-named `.vtt`/`.srt` subtitles and `.json`/`.txt` metadata.
+- **Local and linked media** — play local files, YouTube links, public or privately selected Google Drive files, and direct HTTP(S) media URLs.
 - **Safer remote playback** — stream with browser preloading, or explicitly buffer the full remote file in memory before playback; blocked full-buffer requests fall back to streaming.
 - **Constant metadata overlay** — title, date, or any fields stay on screen for the whole clip.
 - **Synced subtitles** — custom WebVTT/SRT renderer, resizable and repositionable for a shared screen.
@@ -36,11 +36,15 @@ https://github.com/nipunbatra/framecue/raw/main/demo/demo-lecture.mp4
 
 ## Usage
 
+**Audio recordings** work with the same subtitles, metadata and timecode as video. Choose files, drop a folder, paste a direct link or browse Drive. Presentation mode hides the audio filename. In a folder, a matching video takes priority over audio.
+
+FrameCue accepts MP3, MPEG/MPG, AAC, M4A, WAV, FLAC, Ogg, Opus and other files identified as audio or video by the browser. The browser decodes the actual tracks. A file named `talk.mpeg` may contain playable MP3 audio, older MPEG Layer II audio or MPEG video that needs conversion. If playback fails, try exporting locally to MP3 or H.264 MP4. Renaming the extension does not convert a codec.
+
 Name files with the **same base name** and put them in a folder:
 
 ```
 my-folder/
-├── talk.mp4      ← the video
+├── talk.mp4      ← video (or talk.m4a for audio)
 ├── talk.vtt      ← subtitles  (optional, or talk.srt)
 └── talk.json     ← metadata overlay  (optional, or talk.txt)
 ```
@@ -80,7 +84,7 @@ Drive folder links are intentionally rejected: add the individual video file lin
 
 #### Private Google Drive
 
-Private Drive access uses **Sign in with Google**, the Drive REST API, and the read-only `drive.readonly` scope. The app can list Drive file names and folders so you can browse to a video, and it can download the video you select. It cannot upload, edit, share, or delete Drive files and does not request Gmail access. Access tokens remain in memory and disappear on reload. **Menu → Disconnect Google Drive** revokes the grant.
+Private Drive access uses **Sign in with Google**, the Drive REST API, and the read-only `drive.readonly` scope. The app can list Drive file names and folders so you can browse to a recording, and it can download the file you select. It cannot upload, edit, share, or delete Drive files and does not request Gmail access. Access tokens remain in memory and disappear on reload. **Menu → Disconnect Google Drive** revokes the grant.
 
 The hosted app is already configured with the same public, origin-restricted Web OAuth client used by [FrameCut](https://github.com/nipunbatra/framecut). No API key is required, and visitors never need to enter an OAuth identifier. The normal flow is simply **Menu → Open from Google Drive → Continue with Google**.
 
@@ -96,7 +100,7 @@ A fork on a different web origin needs one-time Google Cloud configuration:
 
 The client ID is public and must be present in browser source, but it should remain origin-restricted in Google Cloud. Never put a client secret, API key, access token, refresh token, `oauth_credentials.json`, or token pickle into this repository. In particular, the desktop credentials from `video-process` cannot be reused by this static web app; they use a different OAuth client type and contain secret/refreshable material.
 
-The in-app browser uses read-only `files.list` requests and filters the result to folders and video files. Playback uses `files.get?alt=media` with the short-lived access token. Since a native `<video>` request cannot attach that OAuth header, the selected file is fully buffered into a temporary browser blob before playback. The same 1 GB guard applies; larger private videos should be downloaded locally first.
+The in-app browser uses read-only `files.list` requests and filters the result to folders, audio and video files. Playback uses `files.get?alt=media` with the short-lived access token. Since a native `<video>` request cannot attach that OAuth header, the selected file is fully buffered into a temporary browser blob before playback. The same 1 GB guard applies; larger private videos should be downloaded locally first.
 
 #### Buffering remote video
 
@@ -106,7 +110,7 @@ Full buffering requires the remote host to allow cross-origin browser downloads 
 
 #### Matching sidecars to linked video
 
-A linked video's *base name* is its **YouTube/Drive ID** or the direct URL's filename, so the usual same-name matching applies:
+Match the YouTube or public Drive ID, or use the filename for private Drive selections and direct URLs.
 
 - **Metadata** — easiest: **✎ New metadata → Apply to current** (and **Download .json** to keep it for next time). Or add a same-named `.json` via **Pick files** / drag & drop.
 - **Subtitles** — add a same-named `.vtt` or `.srt`. YouTube's own captions aren't accessible from an embed, so bring your own sidecar.
@@ -168,12 +172,14 @@ There's nothing to install. Local files are not uploaded; remote links connect o
 
 Then point the app at a folder of videos (see [Usage](#usage)). It all runs inside the browser tab: no server, no sign-up, no upload.
 
-*Developers:* you can still `git clone` the repo if you want the source, demo files and tests. The test suite (pytest + Playwright driving your installed Chrome, with YouTube and remote media mocked) runs with:
+*Developers:* you can still `git clone` the repo if you want the source, demo files and tests. The test suite (pytest + Playwright driving Chrome, Edge, Brave on macOS or Playwright Chromium, with YouTube and remote media mocked) runs with:
 
 ```bash
 uv run --with-requirements requirements-dev.txt pytest tests/ -q          # full suite
 uv run --with-requirements requirements-dev.txt pytest tests/ -q --live   # + real YouTube embed
 ```
+
+After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the three HTML files byte for byte, plays local audio at phone width and seeks through the hosted demo.
 
 See the [privacy policy](privacy.html) for the exact Google user-data handling and retention behavior.
 
