@@ -129,11 +129,17 @@ Then:
 
 > Playback uses the browser's codecs — **MP4 (H.264)** and **WebM** are safe. `.mkv`/`.avi` may not decode in Chrome.
 
+## Adjust subtitles during playback
+
+Use **Menu → Overlay controls** or press `z` to show captions earlier and `x` to show them later. Each step shifts the captions by 0.25 seconds, up to one minute either way. Press `0` to reset. The adjustment stays with the recording while you switch clips. Replacing the recording or subtitle file, or reloading the page, clears it. The original files and player clock stay unchanged.
+
 ## Keyboard shortcuts
 
 | Key | Action |
 |-----|--------|
-| `Space` | Play / pause |
+| `Space` or `k` | Play / pause |
+| `j` / `l` | Back / forward 10 seconds |
+| `z` / `x` / `0` | Subtitles earlier / later / reset |
 | `m` | Metadata on / off |
 | `s` | Subtitles on / off |
 | `t` | Timecode on / off |
@@ -143,7 +149,7 @@ Then:
 | `]` / `[` | Metadata size |
 | `.` / `,` | Scale all overlays up / down |
 | `v` | Move mode — drag any overlay anywhere (double-click to reset) |
-| `p` | Presentation mode |
+| `p` | Toggle presentation mode. Press `Esc` or tap **Exit** on touchscreens to leave. |
 | `⇧→` / `⇧←` | Next / previous video |
 
 ## Run locally — just download one file

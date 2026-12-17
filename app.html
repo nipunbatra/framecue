@@ -344,6 +344,18 @@
   /* Presentation mode: hide chrome, video fills tab */
   body.present { grid-template: "main" 1fr / 1fr; }
   body.present header, body.present aside { display: none; }
+  #exitPresent, #playNotice {
+    position: absolute; z-index: 5; padding: 9px 13px; border: 1px solid #ffffff33;
+    border-radius: 8px; background: #0b1423eb; color: var(--text); font: inherit;
+  }
+  #playNotice { top: 35%; left: 50%; transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
+  #exitPresent { display: none; right: 8px; top: 50%; transform: translateY(-50%); min-height: 44px; }
+  @media (any-pointer: coarse) {
+    body.present #exitPresent { display: block; }
+    /* Leave room for the native full-screen control in landscape WebKit. */
+    @container (min-width: 561px) { #meta { left: 60px; } }
+  }
+  #appMenu .menu-stepper button:disabled { opacity: .5; cursor: default; }
   .hidden { display: none !important; }
 
   /* Link and metadata dialogs */
@@ -497,6 +509,12 @@
       <a href="privacy.html" target="_blank" rel="noopener noreferrer" role="menuitem"><span>Privacy</span><small>Google data use</small></a>
       <div class="menu-rule" role="separator"></div>
       <div class="menu-heading">Overlay controls</div>
+      <div class="menu-stepper" role="group" aria-label="Subtitle timing">
+        <span id="syncLabel">Subtitles · 0.00 s</span>
+        <button id="earlier" type="button" role="menuitem" aria-label="Show subtitles 0.25 seconds earlier" title="Earlier (Z)" disabled>−</button>
+        <button id="later" type="button" role="menuitem" aria-label="Show subtitles 0.25 seconds later" title="Later (X)" disabled>+</button>
+      </div>
+      <button id="syncReset" class="hidden" type="button" role="menuitem">Reset subtitle timing<kbd>0</kbd></button>
       <button id="metaToggle" type="button" role="menuitem" title="Toggle metadata"><span class="lbl">Metadata: on</span><kbd>m</kbd></button>
       <button id="subToggle" type="button" role="menuitem" title="Toggle subtitles"><span class="lbl">Subs: on</span><kbd>s</kbd></button>
       <button id="clockToggle" type="button" role="menuitem" title="Toggle timecode"><span class="lbl">Time: on</span><kbd>t</kbd></button>
@@ -547,7 +565,11 @@
     <details>
       <summary>Keyboard shortcuts</summary>
       <div class="keys">
-        <div><kbd>Space</kbd> play / pause</div>
+        <div><kbd>Space</kbd> or <kbd>K</kbd> play / pause</div>
+        <div><kbd>J</kbd> / <kbd>L</kbd> back / forward 10 s</div>
+        <div><kbd>Z</kbd> / <kbd>X</kbd> subtitles 0.25 s earlier / later</div>
+        <div><kbd>0</kbd> reset subtitle timing</div>
+        <div><kbd>Esc</kbd> exit presentation</div>
         <div><kbd>m</kbd> metadata on / off</div>
         <div><kbd>s</kbd> subtitles on / off</div>
         <div><kbd>t</kbd> timecode on / off</div>
@@ -588,6 +610,8 @@
         <small>MP4, WebM, MPEG, MP3, AAC, M4A and more</small>
       </div>
     </div>
+    <button id="exitPresent" type="button" aria-label="Exit presentation">Exit</button>
+    <div id="playNotice" class="hidden" role="status"></div>
     <div id="loadStatus" class="hidden" role="status" aria-live="polite"><span id="loadText"></span><div id="loadBar"><span></span></div></div>
   </div>
 </main>
@@ -818,11 +842,12 @@ function addFiles(fileList){
       const e = map.get(k);
       if (k === curKey && (it.vtt || it.meta)) activeTouched = true;
       if (!it.audio || e.audio || e.failedMpeg){
+        e.offset = 0;
         e.video = it.video;
         e.audio = it.audio;
         e.failedMpeg = false;
       }
-      e.vtt = it.vtt || e.vtt;
+      if (it.vtt){ e.vtt = it.vtt; e.offset = 0; }
       if (it.meta){ e.meta = it.meta; e.metaType = it.metaType; }
     } else { map.set(k, it); }
   }
@@ -836,7 +861,7 @@ function addFiles(fileList){
   for (const o of orphans){
     const t = map.get(localKey(o.dir, o.base)) || byName.get(o.base);
     if (!t) continue;
-    if (o.vtt) t.vtt = o.vtt;
+    if (o.vtt){ t.vtt = o.vtt; t.offset = 0; }
     if (o.meta){ t.meta = o.meta; t.metaType = o.metaType; }
     if (itemKey(t) === curKey) activeTouched = true;
   }
@@ -906,18 +931,19 @@ function toSeconds(t){
 }
 function parseVTT(text){
   const res = [];
-  text = text.replace(/\r/g,'');
-  for (const block of text.split('\n\n')){
+  text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  for (const block of text.split(/\n[ \t]*\n/)){
+    if (/^NOTE(?:\s|$)/.test(block.trimStart())) continue;
     const lines = block.split('\n').filter(l => l.trim() !== '');
     if (!lines.length) continue;
     const timing = lines.find(l => l.includes('-->'));
     if (!timing) continue;
-    const m = timing.match(/([0-9:.,]+)\s*-->\s*([0-9:.,]+)/);
+    const m = timing.match(/^\s*((?:\d+:){0,2}\d+(?:[.,]\d+)?)\s*-->\s*((?:\d+:){0,2}\d+(?:[.,]\d+)?)(?:\s|$)/);
     if (!m) continue;
     const idx = lines.indexOf(timing);
     const txt = lines.slice(idx+1).join('\n').replace(/<[^>]+>/g,'');
     const start = toSeconds(m[1]), end = toSeconds(m[2]);
-    if (!isFinite(start) || !isFinite(end) || end <= start) continue;
+    if (!txt.trim() || !isFinite(start) || !isFinite(end) || end <= start) continue;
     res.push({ start, end, text: txt });
   }
   res.sort((a,b)=>a.start-b.start);
@@ -945,6 +971,34 @@ function cueAt(t){
   }
   return cues[lo]?.start <= t ? cues[lo] : null;
 }
+let noticeTimer;
+function showNotice(text){
+  clearTimeout(noticeTimer);
+  $('playNotice').textContent = text;
+  $('playNotice').classList.remove('hidden');
+  noticeTimer = setTimeout(() => $('playNotice').classList.add('hidden'), 1100);
+}
+function syncLabel(){
+  const offset = items[activeIdx]?.offset || 0;
+  const text = 'Subtitles · ' + (offset > 0 ? '+' : '') + offset.toFixed(2) + ' s';
+  $('syncLabel').textContent = cues.length ? text : 'No subtitles';
+  $('earlier').disabled = !cues.length || offset <= -60;
+  $('later').disabled = !cues.length || offset >= 60;
+  $('syncReset').classList.toggle('hidden', !cues.length || !offset);
+  return text;
+}
+function adjustSync(step){
+  if (!cues.length || activeIdx < 0) return;
+  const it = items[activeIdx];
+  it.offset = step ? Math.max(-60, Math.min(60, (it.offset || 0) + step)) : 0;
+  const label = syncLabel();
+  if (menuOpen) positionAppMenu();
+  else showNotice(label);
+}
+$('earlier').onclick = () => adjustSync(-0.25);
+$('later').onclick = () => adjustSync(0.25);
+$('syncReset').onclick = () => adjustSync(0);
+syncLabel();
 function tick(){
   try {
     if (showClock && activeIdx >= 0){
@@ -957,7 +1011,7 @@ function tick(){
     }
     if (showSubs && cues.length){
       const t = curTime();
-      const cue = cueAt(t);
+      const cue = cueAt(t - (items[activeIdx]?.offset || 0));
       const txt = cue ? cue.text : '';
       if (txt !== lastCueText){
         renderSubs(txt);
@@ -1004,6 +1058,8 @@ async function loadSides(it){
   curMetaText = null; curMetaType = null;
   renderMeta(null, null);
   cues = [];
+  cueEnds = [];
+  syncLabel();
   lastCueText = null;
   subsEl.innerHTML = '';
   let newCues = [];
@@ -1012,6 +1068,7 @@ async function loadSides(it){
   }
   if (generation !== sideGeneration) return;   // user switched items while the file was being read
   cues = newCues;
+  syncLabel();
   // Prefix maxima keep the earliest matching subtitle even for overlapping cues.
   let latest = 0;
   cueEnds = cues.map(c => latest = Math.max(latest, c.end));
@@ -1161,6 +1218,7 @@ async function load(i){
   if (remoteController){ remoteController.abort(); remoteController = null; }
   bufferingRemote = false;
   setLoadStatus();
+  $('playNotice').classList.add('hidden');
   activeIdx = i;
   curKey = itemKey(it);
   listEl.querySelector('.active')?.classList.remove('active');
@@ -1446,7 +1504,8 @@ let menuOpen = false, driveLastFocus = null;
 function positionAppMenu(){
   const r = menuToggle.getBoundingClientRect();
   appMenu.style.top = Math.max(8, Math.min(window.innerHeight - appMenu.offsetHeight - 8, r.bottom + 7)) + 'px';
-  appMenu.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+  const right = Math.min(window.innerWidth - r.right, window.innerWidth - appMenu.offsetWidth - 8);
+  appMenu.style.right = Math.max(8, right) + 'px';
 }
 function setMenuOpen(on){
   menuOpen = on;
@@ -1465,7 +1524,7 @@ document.addEventListener('pointerdown', e => {
   if (menuOpen && !appMenu.contains(e.target) && !menuToggle.contains(e.target)) setMenuOpen(false);
 });
 appMenu.addEventListener('keydown', e => {
-  const entries = [...appMenu.querySelectorAll('[role=menuitem]:not(.hidden)')];
+  const entries = [...appMenu.querySelectorAll('[role=menuitem]:not(.hidden):not(:disabled)')];
   if (!entries.length) return;
   const i = entries.indexOf(document.activeElement);
   if (e.key === 'Escape'){ e.preventDefault(); setMenuOpen(false); menuToggle.focus(); }
@@ -1981,7 +2040,13 @@ $('subPlus').onclick  = () => setSubSize(4);
 $('subMinus').onclick = () => setSubSize(-4);
 $('metaPlus').onclick  = () => setMetaSize(2);
 $('metaMinus').onclick = () => setMetaSize(-2);
-$('presentBtn').onclick = () => { document.body.classList.toggle('present'); requestAnimationFrame(applyScale); };
+$('presentBtn').onclick = () => {
+  setMenuOpen(false);
+  setLibraryOpen(false);
+  document.body.classList.toggle('present');
+  requestAnimationFrame(applyScale);
+};
+$('exitPresent').onclick = () => $('presentBtn').click();
 $('subPos').onclick = () => {
   overlayPos.subs = null; applyPos(subsEl, 'subs');
   const top = subsEl.classList.toggle('top');
@@ -2037,6 +2102,19 @@ $('moveToggle').onclick = () => setMoving(!movingOn);
     overlayPos[key] = null; applyPos(el, key); saveSettings();
   });
 });
+function skipBy(seconds){
+  const duration = curDur();
+  if (activeIdx < 0 || !Number.isFinite(duration) || duration <= 0) return;
+  const target = Math.max(0, Math.min(duration, curTime() + seconds));
+  if (isYt()){
+    if (!ytReady) return;
+    try { ytPlayer.seekTo(target, true); } catch { return; }
+  } else {
+    if (video.error || video.readyState === 0) return;
+    video.currentTime = target;
+  }
+  showNotice(fmtTime(target) + ' / ' + fmtTime(duration));
+}
 function togglePlay(){
   if (activeIdx < 0) return;
   if (isYt()){
@@ -2074,8 +2152,23 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Tab') mbTrapFocus(e);
     return;
   }
-  if (e.target.tagName === 'INPUT' || (e.target.id === 'openMedia' && e.code === 'Space')) return;
-  if (e.code === 'Space'){ e.preventDefault(); togglePlay(); return; }
+  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
+      e.target.isContentEditable || e.target.matches?.('input,textarea,select')) return;
+  if (e.repeat && ['p','s','m','t','v','b'].includes(e.key)) return;
+  if (e.key === 'Escape' && document.body.classList.contains('present')){
+    $('presentBtn').click(); return;
+  }
+  if (e.code === 'Space' && e.target.closest?.('button,summary,a,video')) return;
+  if (e.code === 'Space' || e.key === 'k'){
+    e.preventDefault();
+    if (!e.repeat) togglePlay();
+    return;
+  }
+  if (e.key === 'j' || e.key === 'l'){ skipBy(e.key === 'j' ? -10 : 10); return; }
+  if (e.key === 'z' || e.key === 'x' || e.key === '0'){
+    adjustSync(e.key === 'z' ? -0.25 : e.key === 'x' ? 0.25 : 0);
+    return;
+  }
   if (e.key === 'm') $('metaToggle').click();
   else if (e.key === 's') $('subToggle').click();
   else if (e.key === 't') $('clockToggle').click();
