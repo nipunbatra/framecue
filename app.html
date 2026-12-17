@@ -336,7 +336,7 @@
   @keyframes load-sweep { from { transform: translateX(-110%); } to { transform: translateX(330%); } }
 
   /* Presentation mode: hide chrome, video fills tab */
-  body.present { grid-template-columns: 0 1fr; grid-template-rows: 0 1fr; }
+  body.present { grid-template: "main" 1fr / 1fr; }
   body.present header, body.present aside { display: none; }
   .hidden { display: none !important; }
 

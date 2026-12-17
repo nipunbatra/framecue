@@ -22,6 +22,8 @@ BROWSER_ARGS = ["--autoplay-policy=no-user-gesture-required", "--mute-audio"]
 
 
 def pytest_addoption(parser):
+    parser.addoption("--deployed", action="store_true", default=False,
+                     help="run test_release.py against the published GitHub Pages site")
     parser.addoption("--live", action="store_true", default=False,
                      help="also run tests that hit the real YouTube embed over the network")
 
@@ -76,7 +78,7 @@ def browser(playwright):
         except Exception as e:  # channel not installed
             last = e
     else:
-        pytest.skip(f"no Chromium-based browser available ({last}); try: playwright install chromium")
+        pytest.fail(f"no Chromium-based browser available ({last}); try: playwright install chromium")
     yield b
     b.close()
 

@@ -179,6 +179,8 @@ uv run --with-requirements requirements-dev.txt pytest tests/ -q          # full
 uv run --with-requirements requirements-dev.txt pytest tests/ -q --live   # + real YouTube embed
 ```
 
+After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the three HTML files byte for byte, plays local audio at phone width and seeks through the hosted demo.
+
 See the [privacy policy](privacy.html) for the exact Google user-data handling and retention behavior.
 
 ## License
