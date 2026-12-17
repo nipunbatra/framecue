@@ -291,6 +291,12 @@
     #subs.top { top: 7%; }
   }
 
+  /* Audio controls stay visible even when the pointer is idle. */
+  #audioView:not(.hidden) ~ #subs:not(.top) { bottom: max(68px, 8%); }
+  @container (max-height: 420px) {
+    #audioView:has(~ #subs:not(:empty)) .wave { display: none; }
+  }
+
   /* Move mode: drag any overlay to reposition it (double-click to reset) */
   .stage.moving #meta, .stage.moving #clock, .stage.moving #subs {
     pointer-events: auto; cursor: move;

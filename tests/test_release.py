@@ -44,6 +44,10 @@ def test_audio_on_phone(page, site, ext, mime, fixture):
     assert not page.is_visible("#audioTitle")
     assert page.is_visible("#subs")
     assert page.locator("#stage").bounding_box() == {"x": 0, "y": 0, "width": 360, "height": 700}
+    page.set_viewport_size({"width": 700, "height": 360})
+    caption = page.locator("#subs span").bounding_box()
+    assert caption["y"] + caption["height"] <= 360 - 56
+    page.set_viewport_size({"width": 360, "height": 700})
     page.keyboard.press("p")
     assert page.is_visible("#audioTitle")
     assert not requests, "Local playback should not initiate network requests"
