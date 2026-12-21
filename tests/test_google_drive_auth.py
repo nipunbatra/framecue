@@ -352,7 +352,7 @@ def test_public_buffer_never_inherits_drive_authorization(app):
         fulfill_demo(route)
 
     app.route(url, media)
-    app.evaluate("url => addParsedSource(parseMediaSource(url), true)", url)
+    app.evaluate("url => addParsedSource(mediaLibrary.parseMediaSource(url), true)", url)
     app.wait_for_function("video.currentTime > .1")
     assert headers == [False]
 

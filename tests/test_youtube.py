@@ -181,3 +181,29 @@ def test_api_load_failure_then_retry(page, http_root):
     page.click(f"#list .item:has-text('{FAKE_ID}')")
     page.wait_for_function("typeof ytReady !== 'undefined' && ytReady && curDur() > 0")
     assert page.locator("#placeholder").evaluate("el => el.classList.contains('hidden')")
+
+
+def test_script_timeout_cleans_up_and_allows_one_retry(page, http_root):
+    from conftest import FAKE_YT
+
+    requests = []
+
+    def respond(route):
+        requests.append(route.request.url)
+        body = FAKE_YT if len(requests) > 1 else "window.firstAttempt = true"
+        route.fulfill(content_type="application/javascript", body=body)
+
+    page.route("**/iframe_api", respond)
+    page.goto(f"{http_root}/app.html")
+    page.clock.install()
+    page.evaluate("""() => {
+        window.results = Promise.allSettled([loadYtApi(), loadYtApi()]);
+    }""")
+    page.wait_for_function("window.firstAttempt")
+    page.clock.fast_forward(16000)
+    assert page.evaluate("results.then(batch => batch.map(r => r.status))") == ["rejected", "rejected"]
+    assert page.locator('script[src$="iframe_api"]').count() == 0
+    assert page.evaluate("typeof window.onYouTubeIframeAPIReady") == "undefined"
+    page.evaluate("Promise.all([loadYtApi(), loadYtApi()])")
+    assert page.evaluate("typeof YT.Player") == "function"
+    assert len(requests) == 2

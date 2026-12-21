@@ -191,6 +191,18 @@ After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest
 
 See the [privacy policy](privacy.html) for the exact Google user-data handling and retention behavior.
 
+## Working on the player
+
+Edit `app.html` directly. The three named script blocks run in order and the file needs no build step.
+
+| Script | Responsibility |
+| --- | --- |
+| `media-library` | Recognize file formats, parse links, match attachments and merge recordings. Preserve the current record by object identity across sorting. |
+| `sidecars` | Parse and index captions, format time and metadata, and manage independent file reads. Only the latest read for a given attachment may update the display. |
+| `player` | Connect the library and attachments to the UI, native media, YouTube and Drive. |
+
+Keep the first two blocks independent of the page and network. The parser tests load their exact contents into a blank browser page. For a focused check run `uv run --with-requirements requirements-dev.txt pytest tests/test_parsing.py tests/test_library.py -q`. The library tests exercise the assembled player, including out-of-order file reads.
+
 ## Maintaining the changelog
 
 Use one entry per release day in `changelog.md`, newest first. Follow the existing `## vYYYY.MM.DD — Title` heading and plain bullet format. Run `python3 scripts/changelog.py` to update the published page and the version in the app menu. Commit all three files together. The browser suite runs `python3 scripts/changelog.py --check` and verifies the newest entry against the menu.
