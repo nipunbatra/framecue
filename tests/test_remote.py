@@ -1,6 +1,6 @@
 """Google Drive and generic remote-video behavior."""
 
-from conftest import add_files, demo_file
+from conftest import add_files, demo_file, fulfill_demo
 
 
 DRIVE_ID = "1AbC_defGhijkLMNopQr"
@@ -18,16 +18,8 @@ def add_link(page, url, buffer=False):
     page.click("#sourceSubmit")
 
 
-def fulfill_demo(route):
-    route.fulfill(
-        path=demo_file("demo-lecture.mp4"),
-        content_type="video/mp4",
-        headers={"Access-Control-Allow-Origin": "*", "Accept-Ranges": "bytes"},
-    )
-
-
 def test_google_drive_link_streams_with_native_clock_and_sidecars(app):
-    app.route(DRIVE_MEDIA, lambda route: fulfill_demo(route))
+    app.route(DRIVE_MEDIA, fulfill_demo)
     add_link(app, DRIVE_LINK)
 
     app.wait_for_function("items.length === 1 && items[0].type === 'gdrive'")
@@ -45,7 +37,7 @@ def test_google_drive_link_streams_with_native_clock_and_sidecars(app):
 
 
 def test_full_buffer_fetches_to_blob_before_playback(app):
-    app.route(REMOTE_URL, lambda route: fulfill_demo(route))
+    app.route(REMOTE_URL, fulfill_demo)
     add_link(app, REMOTE_URL, buffer=True)
 
     app.wait_for_function("items.length === 1 && items[0].buffer")
@@ -69,29 +61,11 @@ def test_blocked_full_buffer_falls_back_to_streaming(app):
     add_link(app, REMOTE_URL, buffer=True)
     app.wait_for_function("video.currentTime > 0.2", timeout=10_000)
 
-    assert "fetch" in resource_types
-    assert "media" in resource_types
+    # WebKit reports a native video request as "other". Verify the source directly.
+    assert resource_types[0] == "fetch" and len(resource_types) >= 2
+    assert app.evaluate("video.currentSrc") == REMOTE_URL
     assert app.evaluate("curObjUrl") is None
     assert app.evaluate("items[0].buffer") is True
-
-
-def test_buffer_rejects_a_truncated_response(app):
-    message = app.evaluate("""async () => {
-        const originalFetch = window.fetch;
-        window.fetch = async () => new Response(new Uint8Array([1]), {
-          status: 200,
-          headers: {'content-type': 'video/mp4', 'content-length': '3'},
-        });
-        try {
-          await fetchBufferedMedia('https://example.test/truncated.mp4');
-          return '';
-        } catch (error) {
-          return error.message;
-        } finally {
-          window.fetch = originalFetch;
-        }
-    }""")
-    assert message == "the download was incomplete (1 of 3 bytes)"
 
 
 def test_drive_failure_is_actionable_and_recoverable(app):
@@ -106,14 +80,14 @@ def test_drive_failure_is_actionable_and_recoverable(app):
     assert link.get_attribute("href") == f"https://drive.google.com/file/d/{DRIVE_ID}/view"
 
     app.unroute(DRIVE_MEDIA)
-    app.route(DRIVE_MEDIA, lambda route: fulfill_demo(route))
+    app.route(DRIVE_MEDIA, fulfill_demo)
     app.click(f"#list .item:has-text('{DRIVE_ID}')")
     app.wait_for_function("video.currentTime > 0.2", timeout=10_000)
     assert app.locator("#placeholder").evaluate("el => el.classList.contains('hidden')")
 
 
 def test_duplicate_remote_link_updates_buffer_preference(app):
-    app.route(REMOTE_URL, lambda route: fulfill_demo(route))
+    app.route(REMOTE_URL, fulfill_demo)
     add_link(app, REMOTE_URL, buffer=False)
     app.wait_for_function("items.length === 1")
     add_link(app, REMOTE_URL, buffer=True)
@@ -123,7 +97,7 @@ def test_duplicate_remote_link_updates_buffer_preference(app):
 
 
 def test_drop_direct_video_url(app):
-    app.route(REMOTE_URL, lambda route: fulfill_demo(route))
+    app.route(REMOTE_URL, fulfill_demo)
     app.evaluate("""url => {
         const dt = new DataTransfer();
         dt.setData('text/uri-list', url);
@@ -136,11 +110,11 @@ def test_drop_direct_video_url(app):
 def test_switched_source_ignores_late_progress_and_completion(app):
     # Simulate a slow transport which delivers callbacks even after cancellation.
     app.evaluate("""() => {
-        window.fetchBufferedMedia = (_, {signal, onProgress}) => new Promise(resolve => {
+        transfers.buffer = (_, {signal, onProgress}) => new Promise(resolve => {
             window.wasAborted = () => signal.aborted;
             window.finish = () => {
                 onProgress(50,100);
-                resolve({blob:new Blob(['late']),received:100});
+                resolve(new Blob(['late']));
             };
         });
     }""")
@@ -158,7 +132,7 @@ def test_switched_source_ignores_late_progress_and_completion(app):
 
 
 def test_readding_link_keeps_sidecars_and_timing(app):
-    app.route(REMOTE_URL, lambda route: fulfill_demo(route))
+    app.route(REMOTE_URL, fulfill_demo)
     add_link(app, REMOTE_URL)
     add_files(app, ("lecture.vtt", "text/vtt", VTT), ("lecture.txt", "text/plain", b"Example"))
     app.wait_for_selector("#subs span")

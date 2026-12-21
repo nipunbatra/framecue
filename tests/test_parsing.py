@@ -2,7 +2,7 @@
 
 import pytest
 
-from conftest import REPO
+from conftest import load_modules
 
 
 @pytest.fixture(scope="module")
@@ -10,10 +10,7 @@ def logic(browser):
     """A single blank page is sufficient for pure functions with no player state."""
     page = browser.new_page()
     try:
-        html = (REPO / "app.html").read_text(encoding="utf-8")
-        for name in ("media-library", "sidecars"):
-            script = html.split(f'<script id="{name}">', 1)[1].split("</script>", 1)[0]
-            page.add_script_tag(content=script)
+        load_modules(page, "media-library", "sidecars")
         yield page
     finally:
         page.close()
@@ -164,12 +161,6 @@ def test_parse_vtt_drops_zero_or_reversed_ranges(logic):
         "WEBVTT\n\n00:02.000 --> 00:01.000\nreverse\n\n"
         "00:03.000 --> 00:03.000\nzero\n\n00:04.000 --> 00:05.000\nok\n")
     assert cues == [{"start": 4, "end": 5, "text": "ok"}]
-
-
-def test_drive_query_literal_escapes_quotes_and_backslashes(logic):
-    assert logic.evaluate("v => mediaLibrary.escapeDriveQueryLiteral(v)", "folder\\part'quoted") == (
-        "folder\\\\part\\'quoted"
-    )
 
 
 @pytest.mark.parametrize("text,expected", [

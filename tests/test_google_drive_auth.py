@@ -5,7 +5,7 @@ import pathlib
 import re
 from urllib.parse import parse_qs, urlparse
 
-from conftest import FAKE_GOOGLE, REPO, demo_file
+from conftest import FAKE_GOOGLE, REPO, fulfill_demo
 
 
 CLIENT_ID = "123456789012-abcdefghijklmnopqrstuvwxyz.apps.googleusercontent.com"
@@ -33,13 +33,6 @@ def fulfill_listing(route, files=None, next_page=None, status=200):
         body["nextPageToken"] = next_page
     route.fulfill(
         status=status, content_type="application/json", body=json.dumps(body),
-        headers={"Access-Control-Allow-Origin": "*"},
-    )
-
-
-def fulfill_demo(route):
-    route.fulfill(
-        path=demo_file("demo-lecture.mp4"), content_type="video/mp4",
         headers={"Access-Control-Allow-Origin": "*"},
     )
 
@@ -96,7 +89,7 @@ def test_private_drive_browser_uses_readonly_scope_and_authenticated_buffer(app)
 
 
 def test_drive_disconnect_revokes_and_stops_private_media(app):
-    app.route(MEDIA_API, lambda route: fulfill_demo(route))
+    app.route(MEDIA_API, fulfill_demo)
     connect_and_pick(app)
     app.wait_for_function("curObjUrl && curObjUrl.startsWith('blob:')", timeout=10_000)
 
@@ -109,7 +102,7 @@ def test_drive_disconnect_revokes_and_stops_private_media(app):
 
 
 def test_token_expiry_requires_explicit_reconnect(app):
-    app.route(MEDIA_API, lambda route: fulfill_demo(route))
+    app.route(MEDIA_API, fulfill_demo)
     connect_and_pick(app)
     app.wait_for_function("curObjUrl && curObjUrl.startsWith('blob:')", timeout=10_000)
     app.evaluate("googleTokenExpiresAt = 0")
@@ -337,7 +330,7 @@ def test_private_failure_does_not_fall_back_to_public_streaming(app):
     app.wait_for_function("placeholder.textContent.includes('503')", timeout=5000)
     assert requests == ["fetch"]
     assert app.get_attribute("#video", "src") is None
-    assert app.evaluate("remoteController === null && hasGoogleToken()")
+    assert app.evaluate("!mediaDownload.busy && hasGoogleToken()")
 
 
 def test_public_buffer_never_inherits_drive_authorization(app):
@@ -411,3 +404,89 @@ def test_cancelled_folder_response_cannot_log_out_current_session(app):
     assert app.is_visible("#driveBrowserModal")
     assert app.evaluate("hasGoogleToken()")
     assert "Private Lecture.mp4" in app.text_content("#driveBrowserList")
+
+
+def test_empty_pages_with_unique_tokens_are_bounded_and_retryable(app):
+    connect_and_browse(app)
+    count = app.evaluate("""async () => {
+        let pages = 0;
+        window.fetch = async () => Response.json({
+            files: [], nextPageToken: ++pages <= 110 ? String(pages) : ''
+        });
+        await browseDriveFolder('root', [{id:'root', name:'My Drive'}]);
+        return pages;
+    }""")
+    assert count <= 100
+    assert app.is_visible("#driveBrowserList button:has-text('Retry')")
+    assert app.get_attribute("#driveBrowserList", "aria-busy") == "false"
+
+
+def test_drive_keeps_long_extensions_and_ignores_duplicate_or_invalid_rows(app):
+    name = "long" * 55
+    entry = {**PRIVATE_VIDEO, "name": name + ".mp4", "mimeType": "application/octet-stream"}
+    app.route(MEDIA_API, fulfill_demo)
+    connect_and_browse(app, [None, {"name": "missing-id.mp4"}, {"id": "bad", "name": 37},
+                             {"id": "bad-mime", "mimeType": 1}, entry, entry])
+    assert app.locator(".drive-entry").count() == 1
+    app.locator(".drive-entry").click()
+    app.wait_for_function("video.currentTime > 0", timeout=5000)
+    assert app.evaluate("[items[0].name, items[0].format]") == [name, "mp4"]
+
+
+def test_private_timeout_preserves_sign_in_and_retries_without_streaming(app):
+    app.route(MEDIA_API, fulfill_demo)
+    connect_and_browse(app)
+    app.clock.install()
+    app.evaluate("""() => {
+        const original = window.fetch;
+        window.fetch = (_, {signal}) => new Promise((_, reject) => {
+            window.fetch = original;
+            signal.onabort = () => reject(signal.reason);
+        });
+    }""")
+    app.locator(".drive-entry").click()
+    app.clock.fast_forward(31_000)
+    assert "timed out" in app.inner_text("#placeholder")
+    assert app.get_attribute("#video", "src") is None
+    assert app.evaluate("!mediaDownload.busy && hasGoogleToken()")
+    app.click("#list .item")
+    app.wait_for_function("video.currentTime > .1", timeout=5000)
+    assert app.evaluate("video.currentSrc.startsWith('blob:')")
+
+
+def test_late_media_denial_cannot_expire_a_reconnected_account(app):
+    connect_and_browse(app)
+    app.evaluate("""() => {
+        const original = window.fetch;
+        window.fetch = () => new Promise(resolve => {
+            window.fetch = original;
+            window.deny = () => resolve(new Response('', {status:403}));
+        });
+    }""")
+    app.locator(".drive-entry").click()
+    app.evaluate("""() => {
+        googleTokenExpiresAt = 0;
+        window.__googleTokenResponse.access_token = 'new-test-token';
+    }""")
+    configure(app)
+    app.click("#driveConnect")
+    app.wait_for_selector(".drive-entry")
+    app.evaluate("deny()")
+    app.wait_for_function("!mediaDownload.busy")
+    assert app.evaluate("googleAccessToken") == "new-test-token"
+    assert app.is_visible("#driveBrowserModal")
+
+
+def test_malformed_listing_offers_a_clean_retry(app):
+    connect_and_browse(app)
+    app.evaluate("""async () => {
+        const original = window.fetch;
+        window.fetch = async () => Response.json({files:'unexpected'});
+        try { await browseDriveFolder('root', [{id:'root', name:'My Drive'}]); }
+        finally { window.fetch = original; }
+    }""")
+    assert "invalid folder" in app.inner_text("#driveBrowserStatus")
+    assert app.locator(".drive-entry").count() == 0
+    app.get_by_role("button", name="Retry", exact=True).click()
+    app.wait_for_selector(".drive-entry", timeout=5000)
+    assert app.get_attribute("#driveBrowserList", "aria-busy") == "false"

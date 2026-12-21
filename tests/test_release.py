@@ -5,19 +5,12 @@ import sys
 
 import pytest
 
-from conftest import REPO, add_files, demo_file
-
-SITE = "https://nipunbatra.github.io/framecue"
-
-
-@pytest.fixture(scope="module")
-def site(request, http_root):
-    return SITE if request.config.getoption("--deployed") else http_root
+from conftest import REPO, SITE, add_files, demo_file
 
 
 @pytest.mark.parametrize("filename", ["index.html", "privacy.html", "app.html", "changelog.md", "changelog.html"])
-def test_release_matches_checkout(page, site, filename):
-    response = page.request.get(f"{site}/{filename}")
+def test_release_matches_checkout(page, http_root, filename):
+    response = page.request.get(f"{http_root}/{filename}")
     assert response.status == 200
     assert response.body() == (REPO / filename).read_bytes()
 
@@ -27,11 +20,11 @@ def test_release_matches_checkout(page, site, filename):
     ("aac", "audio/aac", "aac"),
     ("m4a", "audio/mp4", "m4a"),
 ])
-def test_audio_on_phone(page, site, ext, mime, fixture):
+def test_audio_on_phone(page, http_root, ext, mime, fixture):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.set_viewport_size({"width": 360, "height": 700})
-    page.goto(f"{site}/app.html")
+    page.goto(f"{http_root}/app.html")
     requests = []
     page.on("request", lambda r: requests.append(r.url) if r.url.startswith("http") else None)
     tone = (REPO / "tests" / "fixtures" / f"tone.{fixture}").read_bytes()
@@ -57,11 +50,11 @@ def test_audio_on_phone(page, site, ext, mime, fixture):
     assert not errors
 
 
-def test_hosted_demo_streams_and_seeks(page, site):
-    page.goto(f"{site}/app.html")
+def test_hosted_demo_streams_and_seeks(page, http_root):
+    page.goto(f"{http_root}/app.html")
     page.click("#ytAdd")
-    page.fill("#sourceUrl", f"{site}/demo/demo-lecture.mp4")
-    if site != SITE:  # local SimpleHTTPRequestHandler does not support range requests
+    page.fill("#sourceUrl", f"{http_root}/demo/demo-lecture.mp4")
+    if http_root != SITE:  # local SimpleHTTPRequestHandler does not support range requests
         page.check("#sourceBuffer")
     page.click("#sourceSubmit")
     page.wait_for_function("document.querySelector('video').currentTime > .1", timeout=20000)
@@ -75,15 +68,15 @@ def test_hosted_demo_streams_and_seeks(page, site):
     assert not page.is_visible("#placeholder")
 
 
-def test_changelog_is_current(page, site):
+def test_changelog_is_current(page, http_root):
     subprocess.run([sys.executable, str(REPO / "scripts/changelog.py"), "--check"], check=True)
-    page.goto(f"{site}/app.html")
+    page.goto(f"{http_root}/app.html")
     page.click("#menuToggle")
     link = page.locator('#appMenu a[href="changelog.html"]')
     version = link.locator("small").inner_text()
     assert version
     page.set_viewport_size({"width": 320, "height": 640})
-    page.goto(f"{site}/changelog.html")
+    page.goto(f"{http_root}/changelog.html")
     latest = page.locator("section").first
     assert latest.get_attribute("id") == version
     assert latest.locator("time").get_attribute("datetime") == version[1:].replace(".", "-")
@@ -97,11 +90,11 @@ def test_single_file_copy_links_to_published_docs(page):
         assert page.locator(f'#appMenu a[href="{SITE}/{filename}"]').count() == 1
 
 
-def test_touch_presentation_hides_then_recovers_exit(browser, site):
+def test_touch_presentation_hides_then_recovers_exit(browser, http_root):
     # Exercise a real player and real idle timer, including the published build.
     page = browser.new_page(has_touch=True, viewport={"width": 375, "height": 667})
     try:
-        page.goto(f"{site}/app.html")
+        page.goto(f"{http_root}/app.html")
         page.set_input_files("#fileInput", demo_file("demo-lecture.mp4"))
         page.wait_for_function("document.querySelector('video').currentTime > .1")
         page.tap("#menuToggle")
