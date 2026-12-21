@@ -131,3 +131,41 @@ def test_drop_direct_video_url(app):
     }""", REMOTE_URL)
     app.wait_for_function("items.length === 1 && items[0].type === 'remote'")
     app.wait_for_function("video.currentTime > 0.2", timeout=10_000)
+
+
+def test_switched_source_ignores_late_progress_and_completion(app):
+    # Simulate a slow transport which delivers callbacks even after cancellation.
+    app.evaluate("""() => {
+        window.fetchBufferedMedia = (_, {signal, onProgress}) => new Promise(resolve => {
+            window.wasAborted = () => signal.aborted;
+            window.finish = () => {
+                onProgress(50,100);
+                resolve({blob:new Blob(['late']),received:100});
+            };
+        });
+    }""")
+    add_link(app, REMOTE_URL, buffer=True)
+    app.wait_for_function("typeof window.finish === 'function'")
+    app.set_input_files("#fileInput", demo_file("demo-lecture.mp4"))
+    app.click("#list .item:has-text('demo-lecture')")
+    app.wait_for_function("video.currentTime > .1")
+    assert app.evaluate("wasAborted()")
+    url = app.evaluate("video.currentSrc")
+    app.evaluate("finish()")
+    assert app.evaluate("video.currentSrc") == url
+    assert app.evaluate("curObjUrl") == url
+    assert not app.is_visible("#loadStatus")
+
+
+def test_readding_link_keeps_sidecars_and_timing(app):
+    app.route(REMOTE_URL, lambda route: fulfill_demo(route))
+    add_link(app, REMOTE_URL)
+    add_files(app, ("lecture.vtt", "text/vtt", VTT), ("lecture.txt", "text/plain", b"Example"))
+    app.wait_for_selector("#subs span")
+    app.keyboard.press("z")
+    add_link(app, REMOTE_URL, buffer=True)
+    app.wait_for_function("video.currentSrc.startsWith('blob:') && video.currentTime > .1")
+    assert app.locator("#list .item").count() == 1
+    assert app.inner_text("#meta") == "Example"
+    assert app.inner_text("#subs") == "Remote subtitle"
+    assert "-0.25" in app.text_content("#syncLabel")

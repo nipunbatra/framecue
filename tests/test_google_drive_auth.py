@@ -48,7 +48,7 @@ def connect_and_browse(page, files=None):
     page.route(LIST_API, lambda route: fulfill_listing(route, files))
     configure(page)
     page.click("#driveConnect")
-    page.wait_for_function("driveBrowserOpen && driveBrowserList.getAttribute('aria-busy') === 'false'")
+    page.wait_for_selector('#driveBrowserModal:not(.hidden) #driveBrowserList[aria-busy="false"]')
 
 
 def connect_and_pick(page, files=None):
@@ -133,7 +133,7 @@ def test_drive_listing_auth_failure_closes_browser_and_clears_token(app):
     configure(app)
     app.click("#driveConnect")
     app.wait_for_function("loadText.textContent.includes('expired or was denied')")
-    assert not app.evaluate("driveBrowserOpen")
+    assert not app.is_visible("#driveBrowserModal")
     assert app.evaluate("googleAccessToken") is None
 
 
@@ -247,7 +247,7 @@ def test_connect_coalesces_double_clicks_and_disables_while_pending(app):
     }""")
 
     assert app.locator("#driveConnect").is_disabled()
-    app.wait_for_function("driveBrowserOpen")
+    app.wait_for_selector("#driveBrowserModal")
     requests = app.evaluate("__googleLog.filter(x => x.startsWith('request-token:'))")
     assert requests == ["request-token:select_account"]
     assert app.evaluate("googleAuthPending") is False
@@ -281,8 +281,7 @@ def test_google_script_failure_can_retry(page, http_root):
 def test_drive_browser_closes_with_escape(app):
     connect_and_browse(app)
     app.keyboard.press("Escape")
-    assert not app.evaluate("driveBrowserOpen")
-    assert app.locator("#driveBrowserModal").evaluate("el => el.classList.contains('hidden')")
+    assert not app.is_visible("#driveBrowserModal")
 
 
 def test_file_protocol_explains_google_origin_requirement(page):
@@ -324,3 +323,46 @@ def test_privacy_page_discloses_readonly_google_data_lifecycle(page, http_root):
     assert "cannot upload, edit, share, or delete" in text
     assert "never written to local storage" in text
     assert "Disconnect Google Drive" in text
+
+
+def test_private_failure_does_not_fall_back_to_public_streaming(app):
+    requests = []
+
+    def fail(route, request):
+        requests.append(request.resource_type)
+        route.fulfill(status=503, body="", headers={"Access-Control-Allow-Origin": "*"})
+
+    app.route(MEDIA_API, fail)
+    connect_and_pick(app)
+    app.wait_for_function("placeholder.textContent.includes('503')", timeout=5000)
+    assert requests == ["fetch"]
+    assert app.get_attribute("#video", "src") is None
+    assert app.evaluate("remoteController === null && hasGoogleToken()")
+
+
+def test_public_buffer_never_inherits_drive_authorization(app):
+    connect_and_browse(app)
+    app.keyboard.press("Escape")
+    assert app.evaluate("hasGoogleToken()")
+    headers = []
+    url = "https://cdn.example.test/shared.mp4"
+
+    def media(route, request):
+        headers.append("authorization" in request.headers)
+        fulfill_demo(route)
+
+    app.route(url, media)
+    app.evaluate("url => addParsedSource(parseMediaSource(url), true)", url)
+    app.wait_for_function("video.currentTime > .1")
+    assert headers == [False]
+
+
+def test_drive_browser_focus_cycles_and_returns_to_menu(app):
+    connect_and_browse(app)
+    app.focus("#driveBrowserClose")
+    app.keyboard.press("Shift+Tab")
+    assert app.locator(".drive-entry:focus").count() == 1
+    app.keyboard.press("Tab")
+    assert app.locator("#driveBrowserClose:focus").count() == 1
+    app.keyboard.press("Escape")
+    assert app.locator("#menuToggle:focus").count() == 1

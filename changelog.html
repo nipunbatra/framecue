@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FrameCue changelog</title>
+<meta name="description" content="Technical release notes for the FrameCue media player.">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: auto; max-width: 62rem; padding: 0 clamp(1.2rem,5vw,3rem) 4rem; background: #0e1015; color: #edf1f8; font: 1rem/1.6 system-ui,sans-serif; }
+  nav, section { display: flex; gap: 2rem; border-bottom: 1px solid #2a303d; }
+  nav { align-items: center; padding: 1.2rem 0; font-size: .9rem; gap: 1rem; }
+  nav a:first-child { margin-right: auto; color: inherit; font-weight: 700; font-size: 1rem; }
+  a { color: #9ac1ff; text-decoration: none; }
+  a:hover, a:focus-visible { text-decoration: underline; }
+  h1 { font-size: clamp(2rem,6vw,3rem); letter-spacing: -.04em; margin: 2.5rem 0 0; }
+  p, time { color: #aab6c8; }
+  p { margin: .4rem 0 0; max-width: 67ch; }
+  section { padding: 2rem 0; }
+  section:target { border-color: #80adfa; }
+  section > div:first-child { flex: 0 0 10rem; }
+  section a { font: 600 .94rem ui-monospace,monospace; }
+  time { display: block; margin-top: .2rem; font-size: .85rem; }
+  h2 { margin: 0; font-size: 1.27rem; line-height: 1.35; letter-spacing: -.02em; }
+  ul { padding-left: 1.25rem; margin: 0; color: #ced6e3; }
+  li { margin-top: .7rem; padding-left: .2rem; }
+  li::marker { color: #80adfa; }
+  @media(max-width: 42rem){
+    section { display: block; }
+    time { display: inline; margin-left: 1rem; }
+    h2 { margin-top: .6rem; }
+  }
+</style>
+</head>
+<body>
+<nav aria-label="FrameCue"><a href="index.html">FrameCue</a><a href="changelog.md">Markdown</a><a href="app.html">Open app →</a></nav>
+<main>
+<!-- Generated from changelog.md by scripts/changelog.py -->
+<h1>FrameCue changelog</h1>
+<p>Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 group changes by day from the Git history.</p>
+<section id="v2026.12.21">
+  <div><a href="#v2026.12.21">v2026.12.21</a>
+    <time datetime="2026-12-21">21 December 2026</time></div>
+  <div><h2>Presentation controls and timecode</h2><ul>
+    <li>Exit hides after 2.5 seconds of inactivity during playback. Moving the pointer, tapping the player or pausing restores it. Keyboard focus keeps the button visible.</li>
+    <li>Elapsed time and duration stay on one line. The clock fits its saved position to the player bounds when its text, scale or available space changes.</li>
+    <li>Link, Drive and metadata dialogs share keyboard navigation and focus handling. Reopening a linked recording preserves attached subtitles, metadata and timing adjustments.</li>
+    <li>Switching sources and disconnecting Drive cancel pending downloads and release local media URLs. Late progress events cannot replace the current status. Only public sources can fall back to streaming.</li>
+    <li>Added regression tests for idle controls, timer placement, dialog focus, cancelled downloads and the separation of private and public requests.</li>
+  </ul></div>
+</section>
+<section id="v2026.12.17">
+  <div><a href="#v2026.12.17">v2026.12.17</a>
+    <time datetime="2026-12-17">17 December 2026</time></div>
+  <div><h2>Audio playback and subtitle timing</h2><ul>
+    <li>Expanded file selection and Drive browsing to recognize MPEG, AAC, M4A, WAV, FLAC, Ogg and Opus. The browser decodes the tracks, so support still depends on the codec. Audio-only playback shows the recording title and playback state.</li>
+    <li>Indexed sorted subtitle cues by their running maximum end time. Binary search now finds the first active cue even when cues overlap. Folder drops read files in bounded batches.</li>
+    <li>Added per-recording subtitle offsets in 0.25-second steps, ten-second seeking and touch controls for leaving presentation mode. Fixed mobile presentation sizing and kept audio captions above playback controls.</li>
+    <li>Added playback fixtures and deployment checks for the hosted pages, local audio and seeking through the demo.</li>
+  </ul></div>
+</section>
+<section id="v2026.11.30">
+  <div><a href="#v2026.11.30">v2026.11.30</a>
+    <time datetime="2026-11-30">30 November 2026</time></div>
+  <div><h2>MP3 fallback</h2><ul>
+    <li>Added MP3 playback with matching subtitles and metadata. When a folder contains both audio and video with the same base name, the video takes priority.</li>
+  </ul></div>
+</section>
+<section id="v2026.07.20">
+  <div><a href="#v2026.07.20">v2026.07.20</a>
+    <time datetime="2026-07-20">20 July 2026</time></div>
+  <div><h2>Drive and remote playback</h2><ul>
+    <li>Added direct media URLs, public Drive file links and a read-only Drive browser for private recordings. Private downloads use an in-memory access token.</li>
+    <li>Added streaming and optional full buffering with progress, a 1 GB limit and incomplete-download checks. Private Drive files require authenticated buffering.</li>
+    <li>Added responsive overlay sizing, a mobile library and automated browser tests on pull requests and updates to the main branch.</li>
+  </ul></div>
+</section>
+<section id="v2026.07.16">
+  <div><a href="#v2026.07.16">v2026.07.16</a>
+    <time datetime="2026-07-16">16 July 2026</time></div>
+  <div><h2>YouTube playback</h2><ul>
+    <li>Connected the YouTube iframe player to the same timecode, subtitle and metadata overlays as local files. Added playback error handling and a Playwright test suite with a simulated player.</li>
+  </ul></div>
+</section>
+<section id="v2026.07.06">
+  <div><a href="#v2026.07.06">v2026.07.06</a>
+    <time datetime="2026-07-06">6 July 2026</time></div>
+  <div><h2>Movable overlays</h2><ul>
+    <li>Added drag positioning and double-click reset for metadata, subtitles and the clock. Added a shared scale control and persisted overlay positions.</li>
+  </ul></div>
+</section>
+<section id="v2026.07.05">
+  <div><a href="#v2026.07.05">v2026.07.05</a>
+    <time datetime="2026-07-05">5 July 2026</time></div>
+  <div><h2>Overlay contrast</h2><ul>
+    <li>Added six background and text treatments for overlays, including translucent, frosted and outlined styles. Added light and dark demo variants for checking readability.</li>
+  </ul></div>
+</section>
+<section id="v2026.06.30">
+  <div><a href="#v2026.06.30">v2026.06.30</a>
+    <time datetime="2026-06-30">30 June 2026</time></div>
+  <div><h2>Local player</h2><ul>
+    <li>Introduced the single-file player with local video, matched WebVTT and SRT subtitles, JSON or plain-text metadata, a running timecode and presentation mode.</li>
+    <li>Added an in-browser metadata editor, JSON import and export, saved display preferences and a working demo.</li>
+  </ul></div>
+</section>
+</main>
+</body>
+</html>

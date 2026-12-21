@@ -166,3 +166,112 @@ def test_held_p_does_not_toggle_repeatedly(app):
     assert not app.is_visible("header")
     app.keyboard.press("Escape")
     assert app.is_visible("header")
+
+
+def test_idle_exit_resets_on_activity_and_pause(app):
+    app.set_input_files("#fileInput", demo_file("demo-lecture.mp4"))
+    app.wait_for_function("video.currentTime > .1")
+    app.clock.install()
+    app.keyboard.press("p")
+    exit_button = app.locator("#exitPresent")
+    assert exit_button.is_visible()
+    app.clock.fast_forward(1800)
+    app.mouse.move(120, 100)
+    app.clock.fast_forward(1200)
+    assert exit_button.is_visible()
+    app.clock.fast_forward(1500)
+    assert not exit_button.is_visible()
+    app.mouse.move(130, 100)
+    assert exit_button.is_visible()
+    app.clock.fast_forward(2800)
+    assert not exit_button.is_visible()
+    app.evaluate("video.pause()")
+    exit_button.wait_for(state="visible", timeout=2000)
+    app.clock.fast_forward(3000)
+    assert exit_button.is_visible()
+    app.keyboard.press("Escape")
+    assert app.is_visible("header")
+
+
+def test_youtube_idle_exit_and_source_switch(app):
+    app.clock.install()
+    app.evaluate("addYouTube('fakevideo01')")
+    app.wait_for_function("ytReady && curTime() > 0")
+    app.keyboard.press("p")
+    app.clock.fast_forward(2800)
+    assert not app.is_visible("#exitPresent")
+    app.keyboard.press("k")
+    assert app.is_visible("#exitPresent")
+    app.keyboard.press("k")
+    app.clock.fast_forward(1500)
+    add_files(app, ("a.mp3", "audio/mpeg", TONE))
+    app.keyboard.press("Shift+ArrowLeft")
+    app.wait_for_function("!isYt() && video.readyState >= 2")
+    app.evaluate("video.pause()")
+    app.clock.fast_forward(3000)
+    assert app.is_visible("#exitPresent")
+    app.keyboard.press("Escape")
+    assert app.is_visible("header")
+
+
+def test_keyboard_focus_keeps_exit_available(app):
+    app.clock.install()
+    app.evaluate("addYouTube('fakevideo01')")
+    app.wait_for_function("ytReady && curTime() > 0")
+    app.keyboard.press("p")
+    app.clock.fast_forward(3000)
+    assert not app.is_visible("#exitPresent")
+    app.keyboard.press("Tab")
+    app.focus("#exitPresent")
+    app.clock.fast_forward(3000)
+    assert app.is_visible("#exitPresent")
+    app.keyboard.press("Enter")
+    assert app.is_visible("header")
+
+
+@pytest.mark.parametrize("width", [320, 390, 700, 1280])
+def test_saved_clock_fits_after_resize_and_hour_rollover(app, width):
+    app.evaluate("""localStorage.setItem('vso-settings-v1', JSON.stringify({
+        uiScale: 2.5, adaptiveScale: false, pos: {clock:{l:97,t:96}}
+    }))""")
+    app.reload()
+    app.evaluate("addYouTube('fakevideo01')")
+    app.wait_for_function("ytReady && curTime() > 0")
+    app.evaluate("ytPlayer.pauseVideo(); ytPlayer._dur=368000; ytPlayer.seekTo(406)")
+    app.set_viewport_size({"width": width, "height": 460})
+    for key, seconds in [("p", 406), ("Escape", 36012)]:
+        app.keyboard.press(key)
+        app.evaluate("t => ytPlayer.seekTo(t)", seconds)
+        app.wait_for_function("""t => {
+            const r = clockEl.getBoundingClientRect(), stage = stageDiv.getBoundingClientRect();
+            return clockEl.textContent === fmtTime(t) + ' / 102:13:20' &&
+                r.left >= stage.left - 1 && r.right <= stage.right + 1 &&
+                r.top >= stage.top - 1 && r.bottom <= stage.bottom + 1;
+        }""", arg=seconds, timeout=3000)
+        assert app.locator("#clock").evaluate("""clock => {
+            const text = document.createRange();
+            text.selectNodeContents(clock);
+            return new Set([...text.getClientRects()].map(r => Math.round(r.top))).size === 1 &&
+                clock.scrollWidth <= clock.clientWidth + 1;
+        }""")
+    assert app.evaluate("overlayPos.clock") == {"l": 97, "t": 96}
+
+
+def test_clock_padding_changes_without_text_resize(app):
+    app.set_viewport_size({"width": 740, "height": 360})
+    app.evaluate("""() => {
+        uiScale = 2.5;
+        adaptiveScale = false;
+        overlayPos.clock = {l:96, t:90};
+        applyScale();
+        applyAllPos();
+        addYouTube('fakevideo01');
+    }""")
+    app.keyboard.press("p")
+    app.wait_for_function("ytReady && clockEl.textContent.includes('18:40')")
+    app.evaluate("ytPlayer.pauseVideo()")
+    for width in (740, 1024, 768):
+        app.set_viewport_size({"width": width, "height": 360})
+        box = app.locator("#clock").bounding_box()
+        assert box["x"] + box["width"] <= width + .5
+        assert box["y"] + box["height"] <= 360.5
