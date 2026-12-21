@@ -225,8 +225,10 @@
     border: 1px solid rgba(255,255,255,0.12);
     border-radius: 8px;
     padding: clamp(4px, 0.8cqw, 6px) clamp(8px, 1.4cqw, 12px);
+    width: max-content;
+    white-space: nowrap;
     font-variant-numeric: tabular-nums;
-    font-size: clamp(12px, calc(18px * var(--effective-scale)), 44px);
+    font-size: min(6cqw, clamp(12px, calc(18px * var(--effective-scale)), 44px));
     font-weight: 600;
     letter-spacing: 0.5px;
     pointer-events: none;
@@ -279,7 +281,7 @@
 
   @container (max-width: 560px) {
     #meta {
-      top: clamp(42px, 12cqw, 54px);
+      top: clamp(50px, 14cqw, 72px);
       right: 8px;
       left: 8px;
       max-width: none;
@@ -350,8 +352,8 @@
   }
   #playNotice { top: 35%; left: 50%; transform: translateX(-50%); pointer-events: none; white-space: nowrap; }
   #exitPresent { display: none; right: 8px; top: 50%; transform: translateY(-50%); min-height: 44px; }
+  body.present #exitPresent:not([hidden]) { display: block; cursor: pointer; }
   @media (any-pointer: coarse) {
-    body.present #exitPresent { display: block; }
     /* Leave room for the native full-screen control in landscape WebKit. */
     @container (min-width: 561px) { #meta { left: 60px; } }
   }
@@ -503,9 +505,10 @@
       <button id="downloadHtml" type="button" role="menuitem"><span>Download raw HTML</span><small>single-file app</small></button>
       <button id="menuPickFiles" type="button" role="menuitem"><span>Pick individual files…</span><small>audio, video or sidecars</small></button>
       <button id="menuMetaBuild" type="button" role="menuitem"><span>New metadata…</span><small>build a JSON file</small></button>
-      <button id="menuPresent" type="button" role="menuitem"><span>Presentation mode</span><small>press p to exit</small></button>
+      <button id="menuPresent" type="button" role="menuitem"><span>Presentation mode</span><small>P or Esc to exit</small></button>
       <a href="https://nipunbatra.github.io/framecut/" target="_blank" rel="noopener noreferrer" role="menuitem"><span>FrameCut</span><small>trim Drive video</small></a>
       <a href="https://github.com/nipunbatra/framecue" target="_blank" rel="noopener noreferrer" role="menuitem"><span>Documentation and source</span><small>GitHub</small></a>
+      <a href="changelog.html" target="_blank" rel="noopener noreferrer" role="menuitem"><span>Changelog</span><small id="appVersion">v2026.12.21</small></a>
       <a href="privacy.html" target="_blank" rel="noopener noreferrer" role="menuitem"><span>Privacy</span><small>Google data use</small></a>
       <div class="menu-rule" role="separator"></div>
       <div class="menu-heading">Overlay controls</div>
@@ -599,7 +602,7 @@
       <div id="audioState"></div>
     </div>
     <div id="meta"></div>
-    <div id="clock" class="hide">0:00</div>
+    <div id="clock" class="hide"><span id="elapsed">0:00</span><span class="dur" id="duration"></span></div>
     <div id="subs"></div>
     <div id="placeholder" class="placeholder">
       <div class="placeholder-panel">
@@ -725,10 +728,15 @@ let activeIdx = -1;
 let curKey = null;
 let curObjUrl = null;
 let showMeta = true, showSubs = true, showClock = true;
-let mbOpen = false, sourceOpen = false, driveModalOpen = false, driveBrowserOpen = false;
-let loadGeneration = 0, remoteController = null, bufferingRemote = false;
+let remoteController = null;
 
 const RAW_APP_URL = 'https://raw.githubusercontent.com/nipunbatra/framecue/main/app.html';
+// A downloaded copy has no adjacent documentation files.
+if (location.protocol === 'file:'){
+  for (const link of document.querySelectorAll('#appMenu a[href$=".html"]')){
+    link.href = new URL(link.getAttribute('href'), 'https://nipunbatra.github.io/framecue/');
+  }
+}
 const RETIRED_GOOGLE_CONFIG_KEYS = ['vso-google-config-v1', 'vso-google-config-v2'];
 const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const GOOGLE_DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -744,6 +752,7 @@ let googleAuthPending = false;
 
 const localKey = (dir, name) => JSON.stringify([dir, name]);
 const itemKey = it => it.key || localKey(it.dir, it.name);
+const compareItems = (a, b) => (a.dir + a.name).localeCompare(b.dir + b.name);
 
 function hasGoogleToken(){ return !!googleAccessToken && Date.now() < googleTokenExpiresAt; }
 
@@ -826,7 +835,7 @@ function indexFiles(fileList){
     }
     videos.push({ name: g.base, dir: g.dir, video: g.file, audio: g.audio, vtt, meta, metaType });
   }
-  videos.sort((a,b)=> (a.dir+a.name).localeCompare(b.dir+b.name));
+  videos.sort(compareItems);
   return { videos, orphans };
 }
 
@@ -865,7 +874,7 @@ function addFiles(fileList){
     if (o.meta){ t.meta = o.meta; t.metaType = o.metaType; }
     if (itemKey(t) === curKey) activeTouched = true;
   }
-  items = [...map.values()].sort((a,b)=> (a.dir+a.name).localeCompare(b.dir+b.name));
+  items = [...map.values()].sort(compareItems);
   // keep the currently-playing item selected even though the list re-sorted
   activeIdx = curKey ? items.findIndex(it => itemKey(it) === curKey) : -1;
   renderList();
@@ -1001,16 +1010,18 @@ $('syncReset').onclick = () => adjustSync(0);
 syncLabel();
 function tick(){
   try {
-    if (showClock && activeIdx >= 0){
-      const now = fmtTime(curTime()), duration = fmtTime(curDur());
+    if (activeIdx < 0) return;
+    const t = curTime();
+    if (showClock){
+      const now = fmtTime(t), duration = fmtTime(curDur());
       const tc = now + '|' + duration;
       if (tc !== lastClock){
-        clockEl.innerHTML = now + ' <span class="dur">/ ' + duration + '</span>';
+        $('elapsed').textContent = now;
+        $('duration').textContent = ' / ' + duration;
         lastClock = tc;
       }
     }
     if (showSubs && cues.length){
-      const t = curTime();
       const cue = cueAt(t - (items[activeIdx]?.offset || 0));
       const txt = cue ? cue.text : '';
       if (txt !== lastCueText){
@@ -1091,14 +1102,18 @@ function clearAudioView(){
   $('audioView').classList.add('hidden');
   $('audioTitle').textContent = '';
 }
-function prepareHtmlVideo(){
-  stopYouTube();
-  ytwrap.classList.add('hidden');
-  video.classList.remove('hidden');
+// Invalidate outstanding work before detaching media. Disconnect and source
+// selection must both release the same resources, even during a download.
+function resetPlayback(){
+  remoteController?.abort();
+  remoteController = null;
+  setLoadStatus();
+  clearAudioView();
   video.pause();
   video.removeAttribute('src');
   video.load();
-  video.preload = 'auto';
+  releaseObjectUrl();
+  revealExit();
 }
 function playHtmlSource(url){
   video.src = url;
@@ -1138,70 +1153,47 @@ async function fetchBufferedMedia(url, { signal, headers={}, fallbackType='video
     }
     return { blob: new Blob(chunks, { type: type || fallbackType }), received };
 }
-async function bufferRemoteSource(it, generation){
-  remoteController = new AbortController();
-  bufferingRemote = true;
-  setLoadStatus('Preparing full buffer…');
-  try {
-    const { blob, received } = await fetchBufferedMedia(it.mediaUrl, {
-      signal: remoteController.signal,
-      onProgress: (received, total) => {
-        const amount = total ? Math.round(received / total * 100) : null;
-        setLoadStatus(total ? `Buffering remote media… ${amount}%` : `Buffering remote media… ${formatBytes(received)}`, amount);
-      },
-    });
-    if (generation !== loadGeneration || itemKey(it) !== curKey) return;
-    releaseObjectUrl();
-    curObjUrl = URL.createObjectURL(blob);
-    setLoadStatus(`Buffered ${formatBytes(received)}. Starting playback…`, 100);
-    playHtmlSource(curObjUrl);
-  } catch(e){
-    if (e.name === 'AbortError' || generation !== loadGeneration) return;
-    console.warn('full remote buffer unavailable; falling back to streaming', e);
-    setLoadStatus(`Full buffering unavailable (${e.message}). Streaming with browser preloading instead.`, 0);
-    playHtmlSource(it.mediaUrl);
-  } finally {
-    if (generation === loadGeneration) bufferingRemote = false;
-  }
-}
-async function bufferAuthenticatedDriveSource(it, generation){
-  if (!hasGoogleToken()){
-    setLoadStatus();
+async function bufferRemoteSource(it){
+  const privateDrive = it.type === 'gdrive-auth';
+  if (privateDrive && !hasGoogleToken()){
     setPlaceholder('Google Drive access has expired. Open the menu and reconnect Drive to load this private file.', 'error');
     updateDriveMenu();
     return;
   }
   remoteController = new AbortController();
-  bufferingRemote = true;
-  setLoadStatus('Securely buffering the selected Drive file…');
+  const { signal } = remoteController;
+  const label = privateDrive ? 'private Drive file' : 'remote media';
+  setLoadStatus('Buffering ' + label + '…');
   try {
     const { blob, received } = await fetchBufferedMedia(it.mediaUrl, {
-      signal: remoteController.signal,
-      headers: { Authorization: 'Bearer ' + googleAccessToken },
+      signal,
+      headers: privateDrive ? { Authorization: 'Bearer ' + googleAccessToken } : {},
       fallbackType: it.mimeType || 'video/mp4',
       onProgress: (received, total) => {
+        if (signal.aborted) return;
         const amount = total ? Math.round(received / total * 100) : null;
-        setLoadStatus(total ? `Buffering private Drive file… ${amount}%` : `Buffering private Drive file… ${formatBytes(received)}`, amount);
+        setLoadStatus(`Buffering ${label}… ${total ? amount + '%' : formatBytes(received)}`, amount);
       },
     });
-    if (generation !== loadGeneration || itemKey(it) !== curKey) return;
-    releaseObjectUrl();
+    if (signal.aborted || itemKey(it) !== curKey) return;
     curObjUrl = URL.createObjectURL(blob);
-    setLoadStatus(`Buffered ${formatBytes(received)} from Google Drive. Starting playback…`, 100);
+    setLoadStatus(`Buffered ${formatBytes(received)}. Starting playback…`, 100);
     playHtmlSource(curObjUrl);
   } catch(e){
-    if (e.name === 'AbortError' || generation !== loadGeneration) return;
-    console.warn('private Google Drive download failed', e);
-    if (e.status === 401 || e.status === 403) clearGoogleAuthorization(false);
+    if (e.name === 'AbortError' || signal.aborted) return;
+    if (!privateDrive){
+      setLoadStatus(`Full buffering unavailable (${e.message}). Streaming with browser preloading instead.`, 0);
+      playHtmlSource(it.mediaUrl);
+      return;
+    }
+    const denied = e.status === 401 || e.status === 403;
+    if (denied) clearGoogleAuthorization(false);
     setLoadStatus();
-    setPlaceholder(
-      e.status === 401 || e.status === 403
-        ? 'Google Drive access expired or this file was not granted to the app. Reconnect and choose the file again.'
-        : 'Could not buffer this private Drive file: ' + e.message,
-      'error'
-    );
+    setPlaceholder(denied
+      ? 'Google Drive access expired or this file was not granted to the app. Reconnect and choose the file again.'
+      : 'Could not buffer this private Drive file: ' + e.message, 'error');
   } finally {
-    if (generation === loadGeneration) bufferingRemote = false;
+    if (remoteController?.signal === signal) remoteController = null;
   }
 }
 function formatBytes(bytes){
@@ -1214,46 +1206,32 @@ function formatBytes(bytes){
 async function load(i){
   const it = items[i];
   if (!it) return;
-  const generation = ++loadGeneration;
-  if (remoteController){ remoteController.abort(); remoteController = null; }
-  bufferingRemote = false;
-  setLoadStatus();
+  resetPlayback();
   $('playNotice').classList.add('hidden');
   activeIdx = i;
   curKey = itemKey(it);
   listEl.querySelector('.active')?.classList.remove('active');
   listEl.children[i]?.classList.add('active');
-  clearAudioView();
   hidePlaceholder();
   lastClock = null;
   updateClockVisibility();
   const sides = loadSides(it);
 
-  if (it.type === 'yt'){
-    releaseObjectUrl();
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
-    video.classList.add('hidden');
-    ytwrap.classList.remove('hidden');
-    playYouTube(it.ytId);
-  } else if (it.type === 'gdrive-auth') {
-    releaseObjectUrl();
-    prepareHtmlVideo();
-    bufferAuthenticatedDriveSource(it, generation);
-  } else if (it.type === 'gdrive' || it.type === 'remote') {
-    releaseObjectUrl();
-    prepareHtmlVideo();
-    if (it.buffer) bufferRemoteSource(it, generation);
-    else {
+  const youtube = it.type === 'yt';
+  video.classList.toggle('hidden', youtube);
+  ytwrap.classList.toggle('hidden', !youtube);
+  if (youtube) playYouTube(it.ytId);
+  else {
+    stopYouTube();
+    video.preload = 'auto';
+    if (it.type === 'gdrive-auth' || it.buffer) bufferRemoteSource(it);
+    else if (it.mediaUrl){
       setLoadStatus(it.type === 'gdrive' ? 'Connecting to Google Drive…' : 'Loading remote media…');
       playHtmlSource(it.mediaUrl);
+    } else {
+      curObjUrl = URL.createObjectURL(it.video);
+      playHtmlSource(curObjUrl);
     }
-  } else {
-    prepareHtmlVideo();
-    releaseObjectUrl();
-    curObjUrl = URL.createObjectURL(it.video);
-    playHtmlSource(curObjUrl);
   }
 
   await sides;
@@ -1323,35 +1301,29 @@ function parseMediaSource(text){
   if (u.hostname === 'drive.google.com' || u.hostname === 'drive.usercontent.google.com') return null;
   return { type: 'remote', url: u.href, name: remoteBaseName(u) };
 }
-function addParsedSource(source, buffer=false){
-  if (source.type === 'yt'){ addYouTube(source.id); return; }
-  let idx;
-  if (source.type === 'gdrive'){
-    idx = items.findIndex(it => it.type === 'gdrive' && it.driveId === source.id);
-    if (idx < 0){
-      items.push({
-        key: 'gdrive||' + source.id, name: source.id, dir: 'google-drive', type: 'gdrive',
-        driveId: source.id, mediaUrl: source.mediaUrl, originalUrl: source.originalUrl,
-        buffer, video: null, vtt: null, meta: null, metaType: null,
-      });
-    } else items[idx].buffer = buffer;
-  } else {
-    idx = items.findIndex(it => it.type === 'remote' && it.mediaUrl === source.url);
-    if (idx < 0){
-      let host = 'web';
-      try { host = new URL(source.url).hostname; } catch(e){}
-      items.push({
-        key: 'remote||' + source.url, name: source.name, dir: host, type: 'remote',
-        format: baseSplit(new URL(source.url).pathname).ext,
-        mediaUrl: source.url, originalUrl: source.url, buffer,
-        video: null, vtt: null, meta: null, metaType: null,
-      });
-    } else items[idx].buffer = buffer;
+function openLinkedItem(source){
+  let item = items.find(it => it.key === source.key);
+  if (item) Object.assign(item, source);
+  else {
+    item = { video: null, vtt: null, meta: null, metaType: null, ...source };
+    items.push(item);
   }
-  items.sort((a,b)=> (a.dir+a.name).localeCompare(b.dir+b.name));
-  idx = items.findIndex(it => itemKey(it) === (source.type === 'gdrive' ? 'gdrive||' + source.id : 'remote||' + source.url));
+  items.sort(compareItems);
   renderList();
-  load(idx);
+  load(items.indexOf(item));
+  return item;
+}
+function addParsedSource(source, buffer=false){
+  if (source.type === 'yt') return addYouTube(source.id);
+  if (source.type === 'gdrive') return openLinkedItem({
+    key: 'gdrive||' + source.id, name: source.id, dir: 'google-drive', type: 'gdrive',
+    driveId: source.id, mediaUrl: source.mediaUrl, originalUrl: source.originalUrl, buffer,
+  });
+  const url = new URL(source.url);
+  return openLinkedItem({
+    key: 'remote||' + source.url, name: source.name, dir: url.hostname, type: 'remote',
+    format: baseSplit(url.pathname).ext, mediaUrl: source.url, originalUrl: source.url, buffer,
+  });
 }
 
 function loadYtApi(){
@@ -1381,6 +1353,7 @@ const YT_ERRORS = {
 };
 function ytError(msg){
   if (!isYt()) return;   // stale error after the user already switched to another item
+  revealExit();
   ytwrap.classList.add('hidden');
   setLoadStatus();
   setPlaceholder(msg, 'error');
@@ -1409,6 +1382,7 @@ async function playYouTube(id){
               try { ytPlayer.stopVideo(); } catch(_){}
             }
             if (isYt()){
+              revealExit();
               if (e.data === YT.PlayerState.BUFFERING) setLoadStatus('YouTube is buffering…');
               else if (e.data === YT.PlayerState.PLAYING){ hidePlaceholder(); setLoadStatus(); }
             }
@@ -1431,15 +1405,7 @@ function stopYouTube(){
   if (ytPlayer && ytReady){ try { ytPlayer.stopVideo(); } catch(e){} }
 }
 function addYouTube(id){
-  let idx = items.findIndex(it => it.type === 'yt' && it.ytId === id);
-  if (idx < 0){
-    // dir 'youtube' keeps the key unique even if a local root file shares the ID as its name
-    items.push({ key: 'youtube||' + id, name: id, dir: 'youtube', type: 'yt', ytId: id, video: null, vtt: null, meta: null, metaType: null });
-    items.sort((a,b)=> (a.dir+a.name).localeCompare(b.dir+b.name));
-    idx = items.findIndex(it => it.type === 'yt' && it.ytId === id);
-  }
-  renderList();
-  load(idx);
+  return openLinkedItem({ key: 'youtube||' + id, name: id, dir: 'youtube', type: 'yt', ytId: id });
 }
 
 const isYt = () => activeIdx >= 0 && items[activeIdx].type === 'yt';
@@ -1455,26 +1421,43 @@ for (const input of [$('dirInput'), $('fileInput')]){
 }
 const sourceModal = $('sourceModal'), sourceForm = $('sourceForm'), sourceUrl = $('sourceUrl');
 const sourceError = $('sourceError'), sourceBuffer = $('sourceBuffer');
-let sourceLastFocus = null;
+const dialogs = new Map();
+const dialogOpen = dialog => !dialog.classList.contains('hidden');
+let returnFocus;
+function registerDialog(dialog, cancel, close){
+  dialogs.set(dialog, close);
+  $(cancel).onclick = close;
+  dialog.addEventListener('click', e => { if (e.target === dialog) close(); });
+}
+function showDialog(dialog){
+  const active = document.activeElement;
+  returnFocus = appMenu.contains(active) || active === document.body ? menuToggle : active;
+  dialog.classList.remove('hidden');
+}
+function hideDialog(dialog){
+  dialog.classList.add('hidden');
+  returnFocus?.focus();
+}
+
 function openSource(){
-  sourceLastFocus = document.activeElement;
   sourceUrl.value = ''; sourceBuffer.checked = false; sourceError.textContent = '';
-  sourceModal.classList.remove('hidden'); sourceOpen = true; sourceUrl.focus();
+  showDialog(sourceModal); sourceUrl.focus();
 }
 function closeSource(){
-  sourceModal.classList.add('hidden'); sourceOpen = false;
-  if (sourceLastFocus && sourceLastFocus.focus) sourceLastFocus.focus();
+  hideDialog(sourceModal);
 }
-function sourceTrapFocus(e){
-  const f = [...sourceModal.querySelectorAll('button, input')].filter(el => !el.disabled && el.offsetParent !== null);
-  if (!f.length) return;
-  const first = f[0], last = f[f.length - 1];
-  if (e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+function trapFocus(e, dialog){
+  const controls = [...dialog.querySelectorAll('button, input, a[href]')]
+    .filter(el => !el.disabled && el.offsetParent !== null && el.tabIndex >= 0);
+  if (!controls.length) return;
+  const first = controls[0], last = controls.at(-1);
+  if (!controls.includes(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)){
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
 }
 $('ytAdd').onclick = openSource;
-$('sourceCancel').onclick = closeSource;
-sourceModal.addEventListener('click', e => { if (e.target === sourceModal) closeSource(); });
+registerDialog(sourceModal, 'sourceCancel', closeSource);
 sourceForm.addEventListener('submit', e => {
   e.preventDefault();
   const source = parseMediaSource(sourceUrl.value);
@@ -1499,7 +1482,7 @@ const driveModal = $('driveModal'), driveStatus = $('driveStatus');
 const driveConnect = $('driveConnect'), driveRetry = $('driveRetry');
 const driveBrowserModal = $('driveBrowserModal'), driveBrowserList = $('driveBrowserList');
 const driveBreadcrumbs = $('driveBreadcrumbs'), driveBrowserStatus = $('driveBrowserStatus');
-let menuOpen = false, driveLastFocus = null;
+let menuOpen = false;
 
 function positionAppMenu(){
   const r = menuToggle.getBoundingClientRect();
@@ -1551,23 +1534,14 @@ function setDriveStatus(message, kind=''){
   driveStatus.textContent = message;
   driveStatus.className = kind;
 }
-function driveTrapFocus(e){
-  const f = [...driveModal.querySelectorAll('button, input, a')].filter(el => !el.disabled && el.offsetParent !== null);
-  if (!f.length) return;
-  const first = f[0], last = f[f.length - 1];
-  if (e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
-}
 function closeDriveModal(){
-  driveModal.classList.add('hidden'); driveModalOpen = false;
-  if (driveLastFocus && driveLastFocus.focus) driveLastFocus.focus();
+  hideDialog(driveModal);
 }
 async function openDriveModal(){
   setMenuOpen(false);
-  driveLastFocus = document.activeElement;
   driveConnect.disabled = true;
   driveRetry.classList.add('hidden');
-  driveModal.classList.remove('hidden'); driveModalOpen = true;
+  showDialog(driveModal);
   if (location.protocol === 'file:'){
     setDriveStatus('Google Drive sign-in needs the hosted app or http://localhost:5173. Local videos still work here.', 'error');
     $('driveCancel').focus(); return;
@@ -1575,12 +1549,12 @@ async function openDriveModal(){
   setDriveStatus('Loading Google Identity Services…');
   try {
     await prepareGoogleLibraries();
-    if (!driveModalOpen) return;
+    if (!dialogOpen(driveModal)) return;
     driveConnect.disabled = false;
     setDriveStatus(hasGoogleToken() ? 'Drive is connected. Continue to choose a recording.' : 'Ready. Continue to choose a Google Account and one file.', 'ready');
     driveConnect.focus();
   } catch(e){
-    if (driveModalOpen){
+    if (dialogOpen(driveModal)){
       setDriveStatus('Could not load Google authorization. Check your connection and retry.', 'error');
       driveRetry.classList.remove('hidden'); driveRetry.focus();
     }
@@ -1590,8 +1564,7 @@ $('driveOpen').onclick = () => {
   if (hasGoogleToken() && googleAuthReady){ setMenuOpen(false); showGoogleDriveBrowser(); }
   else openDriveModal();
 };
-$('driveCancel').onclick = closeDriveModal;
-driveModal.addEventListener('click', e => { if (e.target === driveModal) closeDriveModal(); });
+registerDialog(driveModal, 'driveCancel', closeDriveModal);
 
 function loadExternalScript(src, ready){
   if (ready()) return Promise.resolve();
@@ -1631,7 +1604,7 @@ driveRetry.onclick = async () => {
   setDriveStatus('Retrying Google authorization…');
   try {
     await prepareGoogleLibraries();
-    if (!driveModalOpen) return;
+    if (!dialogOpen(driveModal)) return;
     driveConnect.disabled = false; setDriveStatus('Ready. Continue to choose a Google Account and one file.', 'ready');
     driveConnect.focus(); updateDriveMenu();
   } catch(e){
@@ -1669,19 +1642,11 @@ function handleGoogleToken(response){
 
 let driveBrowseGeneration = 0, driveBrowseController = null;
 
-function driveBrowserTrapFocus(e){
-  const f = [...driveBrowserModal.querySelectorAll('button')].filter(el => !el.disabled && el.offsetParent !== null);
-  if (!f.length) return;
-  const first = f[0], last = f[f.length - 1];
-  if (e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
-}
 function closeDriveBrowser(){
   ++driveBrowseGeneration;
   if (driveBrowseController){ driveBrowseController.abort(); driveBrowseController = null; }
-  driveBrowserModal.classList.add('hidden'); driveBrowserOpen = false;
+  hideDialog(driveBrowserModal);
   driveBrowserList.setAttribute('aria-busy', 'false');
-  if (driveLastFocus && driveLastFocus.focus) driveLastFocus.focus();
 }
 function setDriveBrowserStatus(message, kind=''){
   driveBrowserStatus.textContent = message;
@@ -1797,12 +1762,11 @@ async function browseDriveFolder(folderId, crumbs){
 }
 function showGoogleDriveBrowser(){
   if (!hasGoogleToken() || !googleAuthReady){ openDriveModal(); return; }
-  driveBrowserModal.classList.remove('hidden'); driveBrowserOpen = true;
+  showDialog(driveBrowserModal);
   browseDriveFolder('root', [{ id: 'root', name: 'My Drive' }]);
   $('driveBrowserClose').focus();
 }
-$('driveBrowserClose').onclick = closeDriveBrowser;
-driveBrowserModal.addEventListener('click', e => { if (e.target === driveBrowserModal) closeDriveBrowser(); });
+registerDialog(driveBrowserModal, 'driveBrowserClose', closeDriveBrowser);
 
 function addAuthenticatedDriveFile(doc){
   if (!doc || !doc.id) return { ok: false, error: 'Google Drive did not return a file.' };
@@ -1813,33 +1777,24 @@ function addAuthenticatedDriveFile(doc){
   if (size > MAX_BUFFER_BYTES) return { ok: false, error: 'This Drive file is larger than the 1 GB in-memory playback limit.' };
   const filename = (doc.name || doc.id).slice(0, 160);
   const name = baseSplit(filename).base || doc.id;
-  let idx = items.findIndex(it => it.type === 'gdrive-auth' && it.driveId === doc.id);
-  const item = {
+  const item = openLinkedItem({
     key: 'gdrive-auth||' + doc.id, name, dir: 'my-drive', type: 'gdrive-auth', driveId: doc.id,
     audio: kind === 'audio', format, mimeType: doc.mimeType, sizeBytes: size, buffer: true,
     mediaUrl: 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(doc.id) + '?alt=media',
     originalUrl: doc.url || ('https://drive.google.com/file/d/' + doc.id + '/view'),
-    video: null, vtt: null, meta: null, metaType: null,
-  };
-  if (idx < 0) items.push(item); else items[idx] = { ...items[idx], ...item };
-  items.sort((a,b)=> (a.dir+a.name).localeCompare(b.dir+b.name));
-  idx = items.findIndex(it => itemKey(it) === item.key);
-  renderList();
-  load(idx);
+  });
   return { ok: true, item };
 }
 function clearGoogleAuthorization(revoke=true){
   const token = googleAccessToken;
   googleAuthPending = false; driveConnect.disabled = false;
   googleAccessToken = null; googleTokenExpiresAt = 0;
-  if (driveBrowserOpen) closeDriveBrowser();
+  if (dialogOpen(driveBrowserModal)) closeDriveBrowser();
   if (revoke && token && window.google && google.accounts && google.accounts.oauth2){
     try { google.accounts.oauth2.revoke(token, () => {}); } catch(e){}
   }
   if (activeIdx >= 0 && items[activeIdx].type === 'gdrive-auth'){
-    ++loadGeneration;
-    if (remoteController) remoteController.abort();
-    clearAudioView(); prepareHtmlVideo(); releaseObjectUrl(); setLoadStatus();
+    resetPlayback();
     setPlaceholder('Google Drive disconnected. Reconnect from the menu to reopen this private file.', 'error');
   }
   updateDriveMenu();
@@ -1904,8 +1859,18 @@ function applyScale(){
 }
 function applyPos(el, key){
   const p = overlayPos[key];
-  if (p){ el.style.left = p.l + '%'; el.style.top = p.t + '%'; el.style.right = 'auto'; el.style.bottom = 'auto'; el.style.transform = 'none'; }
-  else  { el.style.left = ''; el.style.top = ''; el.style.right = ''; el.style.bottom = ''; el.style.transform = ''; }
+  if (!p){
+    for (const prop of ['left','top','right','bottom','transform']) el.style.removeProperty(prop);
+    return;
+  }
+  el.style.right = el.style.bottom = 'auto';
+  el.style.left = p.l + '%';
+  el.style.top = p.t + '%';
+  // cqw/cqh measure remaining stage space. The percentages inside translate
+  // measure the clock itself, including padding, even after a resize or seek.
+  el.style.transform = key === 'clock'
+    ? `translate(min(0px, ${100 - p.l}cqw - 100%), min(0px, ${100 - p.t}cqh - 100%))`
+    : 'none';
 }
 function applyAllPos(){ applyPos(metaEl, 'meta'); applyPos(clockEl, 'clock'); applyPos(subsEl, 'subs'); }
 
@@ -1954,7 +1919,7 @@ function loadSettings(){
 }
 loadSettings();
 applyScale();
-if ('ResizeObserver' in window) new ResizeObserver(() => applyScale()).observe(stageDiv);
+if ('ResizeObserver' in window) new ResizeObserver(applyScale).observe(stageDiv);
 
 $('metaToggle').onclick = () => {
   showMeta = !showMeta;
@@ -1976,7 +1941,8 @@ $('clockToggle').onclick = () => {
 };
 
 video.addEventListener('error', () => {
-  if (!video.currentSrc || !video.error) return;
+  if (!video.currentSrc || !video.error || isYt()) return;
+  revealExit();
   clearAudioView();
   setLoadStatus();
   const it = items[activeIdx];
@@ -2003,7 +1969,7 @@ video.addEventListener('error', () => {
 });
 video.addEventListener('loadedmetadata', () => {
   hidePlaceholder();
-  if (!bufferingRemote) setLoadStatus();
+  if (!remoteController) setLoadStatus();
   const it = items[activeIdx];
   if (!it || isYt()) return;
   it.failedMpeg = false;
@@ -2017,17 +1983,18 @@ video.addEventListener('loadedmetadata', () => {
 });
 for (const event of ['playing','pause','ended','loadedmetadata','waiting']){
   video.addEventListener(event, () => {
+    if (!isYt()) revealExit();
     $('audioState').textContent = video.ended ? 'Finished' : video.paused ? 'Paused' :
       event === 'waiting' ? 'Buffering' : 'Playing';
   });
 }
-video.addEventListener('canplay', () => { hidePlaceholder(); if (!bufferingRemote) setLoadStatus(); });
+video.addEventListener('canplay', () => { hidePlaceholder(); if (!remoteController) setLoadStatus(); });
 video.addEventListener('playing', () => { hidePlaceholder(); setLoadStatus(); });
 video.addEventListener('waiting', () => {
-  if (!bufferingRemote && activeIdx >= 0 && !isYt()) setLoadStatus('Playback is buffering…');
+  if (!remoteController && activeIdx >= 0 && !isYt()) setLoadStatus('Playback is buffering…');
 });
 video.addEventListener('stalled', () => {
-  if (!bufferingRemote && activeIdx >= 0 && !isYt()) setLoadStatus('The connection stalled. The browser is retrying…', null, 'error');
+  if (!remoteController && activeIdx >= 0 && !isYt()) setLoadStatus('The connection stalled. The browser is retrying…', null, 'error');
 });
 function setSize(varName, d, min, max){
   const cur = parseInt(getComputedStyle(document.documentElement).getPropertyValue(varName)) || min;
@@ -2040,13 +2007,32 @@ $('subPlus').onclick  = () => setSubSize(4);
 $('subMinus').onclick = () => setSubSize(-4);
 $('metaPlus').onclick  = () => setMetaSize(2);
 $('metaMinus').onclick = () => setMetaSize(-2);
+// One inactivity timer for native media and the embedded player. A hidden
+// button cannot intercept the tap that brings it back.
+const exitButton = $('exitPresent');
+let exitTimer;
+function revealExit(){
+  clearTimeout(exitTimer);
+  if (!document.body.classList.contains('present')) return;
+  if (exitButton.hidden) exitButton.hidden = false;
+  exitTimer = setTimeout(() => {
+    const playing = isYt()
+      ? ytReady && !ytwrap.classList.contains('hidden') && ytPlayer.getPlayerState() === YT.PlayerState.PLAYING
+      : !video.paused && !video.ended && !video.error && video.readyState >= 3;
+    if (playing && !exitButton.matches(':focus-visible')) exitButton.hidden = true;
+  }, 2500);
+}
+stageDiv.addEventListener('pointermove', revealExit);
+stageDiv.addEventListener('pointerdown', revealExit);
+exitButton.addEventListener('blur', revealExit);
 $('presentBtn').onclick = () => {
   setMenuOpen(false);
   setLibraryOpen(false);
   document.body.classList.toggle('present');
+  revealExit();
   requestAnimationFrame(applyScale);
 };
-$('exitPresent').onclick = () => $('presentBtn').click();
+exitButton.onclick = () => $('presentBtn').click();
 $('subPos').onclick = () => {
   overlayPos.subs = null; applyPos(subsEl, 'subs');
   const top = subsEl.classList.toggle('top');
@@ -2129,32 +2115,19 @@ function togglePlay(){
 }
 
 document.addEventListener('keydown', e => {
-  if (driveBrowserOpen){
-    if (e.key === 'Escape') closeDriveBrowser();
-    else if (e.key === 'Tab') driveBrowserTrapFocus(e);
-    return;
-  }
-  if (driveModalOpen){
-    if (e.key === 'Escape') closeDriveModal();
-    else if (e.key === 'Tab') driveTrapFocus(e);
-    return;
-  }
-  if (sourceOpen){
-    if (e.key === 'Escape') closeSource();
-    else if (e.key === 'Tab') sourceTrapFocus(e);
+  for (const [dialog, close] of dialogs){
+    if (!dialogOpen(dialog)) continue;
+    if (e.key === 'Escape') close();
+    else if (e.key === 'Tab') trapFocus(e, dialog);
     return;
   }
   if (menuOpen && e.key === 'Escape'){
     e.preventDefault(); setMenuOpen(false); menuToggle.focus(); return;
   }
-  if (mbOpen){
-    if (e.key === 'Escape') closeMb();
-    else if (e.key === 'Tab') mbTrapFocus(e);
-    return;
-  }
   if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
       e.target.isContentEditable || e.target.matches?.('input,textarea,select')) return;
   if (e.repeat && ['p','s','m','t','v','b'].includes(e.key)) return;
+  if (e.key === 'Tab') revealExit();
   if (e.key === 'Escape' && document.body.classList.contains('present')){
     $('presentBtn').click(); return;
   }
@@ -2236,7 +2209,7 @@ document.addEventListener('drop', async e => {
 
 /* ---------- metadata builder ---------- */
 const mbModal = $('mbModal'), mbRows = $('mbRows'), mbPreview = $('mbPreview'), mbName = $('mbName');
-let mbDragRow = null, mbLastFocus = null;
+let mbDragRow = null;
 
 function mbAddRow(k='', v=''){
   const row = document.createElement('div');
@@ -2283,7 +2256,6 @@ function mbFill(obj){
   if (!Object.keys(obj).length) mbAddRow('', '');
 }
 function openMb(){
-  mbLastFocus = document.activeElement;
   mbRows.replaceChildren();
   let prefilled = false;
   if (curMetaType === 'json' && curMetaText){
@@ -2296,21 +2268,11 @@ function openMb(){
   const cur = activeIdx >= 0 ? items[activeIdx] : null;
   mbName.value = cur ? cur.name : 'metadata';
   mbUpdate();
-  mbModal.classList.remove('hidden');
-  mbOpen = true;
+  showDialog(mbModal);
   mbName.focus();
 }
 function closeMb(){
-  mbModal.classList.add('hidden');
-  mbOpen = false;
-  if (mbLastFocus && mbLastFocus.focus) mbLastFocus.focus();
-}
-function mbTrapFocus(e){
-  const f = [...mbModal.querySelectorAll('button, input')].filter(el => !el.disabled && el.offsetParent !== null);
-  if (!f.length) return;
-  const first = f[0], last = f[f.length - 1];
-  if (e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+  hideDialog(mbModal);
 }
 function mbSafeName(){
   const n = (mbName.value || 'metadata').trim().replace(/\.json$/i,'').replace(/[\\/:*?"<>|]/g,'_');
@@ -2318,7 +2280,6 @@ function mbSafeName(){
 }
 
 $('metaBuild').onclick = openMb;
-$('mbClose').onclick = closeMb;
 $('mbAdd').onclick = () => { mbAddRow(); mbUpdate(); };
 $('mbLoad').onclick = () => $('mbLoadInput').click();
 $('mbLoadInput').onchange = async e => {
@@ -2333,7 +2294,7 @@ $('mbLoadInput').onchange = async e => {
   mbName.value = f.name.replace(/\.json$/i, '');
   mbUpdate();
 };
-mbModal.addEventListener('click', e => { if (e.target === mbModal) closeMb(); });
+registerDialog(mbModal, 'mbClose', closeMb);
 mbRows.addEventListener('dragover', e => {
   e.preventDefault();
   if (!mbDragRow) return;

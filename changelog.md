@@ -1,0 +1,45 @@
+# FrameCue changelog
+
+Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 group changes by day from the Git history.
+
+## v2026.12.21 — Presentation controls and timecode
+
+- Exit hides after 2.5 seconds of inactivity during playback. Moving the pointer, tapping the player or pausing restores it. Keyboard focus keeps the button visible.
+- Elapsed time and duration stay on one line. The clock fits its saved position to the player bounds when its text, scale or available space changes.
+- Link, Drive and metadata dialogs share keyboard navigation and focus handling. Reopening a linked recording preserves attached subtitles, metadata and timing adjustments.
+- Switching sources and disconnecting Drive cancel pending downloads and release local media URLs. Late progress events cannot replace the current status. Only public sources can fall back to streaming.
+- Added regression tests for idle controls, timer placement, dialog focus, cancelled downloads and the separation of private and public requests.
+
+## v2026.12.17 — Audio playback and subtitle timing
+
+- Expanded file selection and Drive browsing to recognize MPEG, AAC, M4A, WAV, FLAC, Ogg and Opus. The browser decodes the tracks, so support still depends on the codec. Audio-only playback shows the recording title and playback state.
+- Indexed sorted subtitle cues by their running maximum end time. Binary search now finds the first active cue even when cues overlap. Folder drops read files in bounded batches.
+- Added per-recording subtitle offsets in 0.25-second steps, ten-second seeking and touch controls for leaving presentation mode. Fixed mobile presentation sizing and kept audio captions above playback controls.
+- Added playback fixtures and deployment checks for the hosted pages, local audio and seeking through the demo.
+
+## v2026.11.30 — MP3 fallback
+
+- Added MP3 playback with matching subtitles and metadata. When a folder contains both audio and video with the same base name, the video takes priority.
+
+## v2026.07.20 — Drive and remote playback
+
+- Added direct media URLs, public Drive file links and a read-only Drive browser for private recordings. Private downloads use an in-memory access token.
+- Added streaming and optional full buffering with progress, a 1 GB limit and incomplete-download checks. Private Drive files require authenticated buffering.
+- Added responsive overlay sizing, a mobile library and automated browser tests on pull requests and updates to the main branch.
+
+## v2026.07.16 — YouTube playback
+
+- Connected the YouTube iframe player to the same timecode, subtitle and metadata overlays as local files. Added playback error handling and a Playwright test suite with a simulated player.
+
+## v2026.07.06 — Movable overlays
+
+- Added drag positioning and double-click reset for metadata, subtitles and the clock. Added a shared scale control and persisted overlay positions.
+
+## v2026.07.05 — Overlay contrast
+
+- Added six background and text treatments for overlays, including translucent, frosted and outlined styles. Added light and dark demo variants for checking readability.
+
+## v2026.06.30 — Local player
+
+- Introduced the single-file player with local video, matched WebVTT and SRT subtitles, JSON or plain-text metadata, a running timecode and presentation mode.
+- Added an in-browser metadata editor, JSON import and export, saved display preferences and a working demo.

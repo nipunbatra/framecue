@@ -257,3 +257,23 @@ def test_source_dialog_traps_shortcuts_and_closes_with_escape(app):
     assert not app.evaluate("document.body.classList.contains('present')")
     app.keyboard.press("Escape")
     assert app.locator("#sourceModal").evaluate("el => el.classList.contains('hidden')")
+
+
+def test_dialog_keyboard_focus_and_return(app):
+    for opener, dialog, first, last in [
+        ("#ytAdd", "#sourceModal", "#sourceUrl", "#sourceSubmit"),
+        ("#metaBuild", "#mbModal", "#mbClose", "#mbDownload"),
+        ("#menuToggle", "#driveModal", "#driveCancel", "#driveConnect"),
+    ]:
+        app.click(opener)
+        if dialog == "#driveModal":
+            app.click("#driveOpen")
+            app.wait_for_selector("#driveConnect:enabled")
+        app.focus(first)
+        app.keyboard.press("Shift+Tab")
+        assert app.locator(last).evaluate("el => el === document.activeElement")
+        app.keyboard.press("Tab")
+        assert app.locator(first).evaluate("el => el === document.activeElement")
+        app.keyboard.press("Escape")
+        assert not app.is_visible(dialog)
+        assert app.locator(opener).evaluate("el => el === document.activeElement")

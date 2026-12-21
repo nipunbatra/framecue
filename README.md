@@ -10,6 +10,8 @@ FrameCue is the playback companion to **[FrameCut](https://nipunbatra.github.io/
 **▶️ Live app:** https://nipunbatra.github.io/framecue/app.html
 **📖 Docs:** https://nipunbatra.github.io/framecue/
 
+[Release history](changelog.md) · [Published changelog](https://nipunbatra.github.io/framecue/changelog.html)
+
 ## Demo
 
 A ~37-second **linear-regression explainer** narrated with **Gemini TTS**, with synced subtitles and a constant metadata overlay, lives in [`demo/`](demo/). It ships in **three background styles** — all sharing the same narration/subtitles — so you can see how the subtitle overlay reads on different content:
@@ -149,7 +151,7 @@ Use **Menu → Overlay controls** or press `z` to show captions earlier and `x` 
 | `]` / `[` | Metadata size |
 | `.` / `,` | Scale all overlays up / down |
 | `v` | Move mode — drag any overlay anywhere (double-click to reset) |
-| `p` | Toggle presentation mode. Press `Esc` or tap **Exit** on touchscreens to leave. |
+| `p` | Toggle presentation mode. Press `Esc` or use **Exit** to leave. During playback, Exit hides after 2.5 seconds. Move the pointer, tap or pause to bring it back. |
 | `⇧→` / `⇧←` | Next / previous video |
 
 ## Run locally — just download one file
@@ -185,9 +187,13 @@ uv run --with-requirements requirements-dev.txt pytest tests/ -q          # full
 uv run --with-requirements requirements-dev.txt pytest tests/ -q --live   # + real YouTube embed
 ```
 
-After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the three HTML files byte for byte, plays local audio at phone width and seeks through the hosted demo.
+After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the published HTML and Markdown files byte for byte, plays local audio at phone width and seeks through the hosted demo.
 
 See the [privacy policy](privacy.html) for the exact Google user-data handling and retention behavior.
+
+## Maintaining the changelog
+
+Use one entry per release day in `changelog.md`, newest first. Follow the existing `## vYYYY.MM.DD — Title` heading and plain bullet format. Run `python3 scripts/changelog.py` to update the published page and the version in the app menu. Commit all three files together. The browser suite runs `python3 scripts/changelog.py --check` and verifies the newest entry against the menu.
 
 ## License
 
