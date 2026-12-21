@@ -1,6 +1,23 @@
-"""Unit tests for the pure functions in app.html, evaluated in the loaded page."""
+"""Test the two inline logic modules independently of the player UI."""
 
 import pytest
+
+from conftest import REPO
+
+
+@pytest.fixture(scope="module")
+def logic(browser):
+    """A single blank page is sufficient for pure functions with no player state."""
+    page = browser.new_page()
+    try:
+        html = (REPO / "app.html").read_text(encoding="utf-8")
+        for name in ("media-library", "sidecars"):
+            script = html.split(f'<script id="{name}">', 1)[1].split("</script>", 1)[0]
+            page.add_script_tag(content=script)
+        yield page
+    finally:
+        page.close()
+
 
 
 YT_ID_CASES = [
@@ -38,8 +55,9 @@ YT_ID_CASES = [
 
 
 @pytest.mark.parametrize("text,expected", YT_ID_CASES, ids=[c[0][:40] or "empty" for c in YT_ID_CASES])
-def test_parse_youtube_id(app, text, expected):
-    assert app.evaluate("t => parseYouTubeId(t)", text) == expected
+def test_parse_youtube_id(logic, text, expected):
+    source = logic.evaluate("t => mediaLibrary.parseMediaSource(t)", text)
+    assert (source["id"] if source and source["type"] == "yt" else None) == expected
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -51,12 +69,13 @@ def test_parse_youtube_id(app, text, expected):
     ("https://example.com/file/d/1AbC_defGhijkLMNopQr/view", None),
     ("not-a-drive-link", None),
 ])
-def test_parse_google_drive_id(app, text, expected):
-    assert app.evaluate("t => parseGoogleDriveId(t)", text) == expected
+def test_parse_google_drive_id(logic, text, expected):
+    source = logic.evaluate("t => mediaLibrary.parseMediaSource(t)", text)
+    assert (source["id"] if source and source["type"] == "gdrive" else None) == expected
 
 
-def test_parse_media_source_variants(app):
-    drive = app.evaluate("t => parseMediaSource(t)",
+def test_parse_media_source_variants(logic):
+    drive = logic.evaluate("t => mediaLibrary.parseMediaSource(t)",
                          "https://drive.google.com/file/d/1AbC_defGhijkLMNopQr/view")
     assert drive == {
         "type": "gdrive",
@@ -65,14 +84,14 @@ def test_parse_media_source_variants(app):
         "originalUrl": "https://drive.google.com/file/d/1AbC_defGhijkLMNopQr/view",
     }
 
-    remote = app.evaluate("t => parseMediaSource(t)",
+    remote = logic.evaluate("t => mediaLibrary.parseMediaSource(t)",
                           "https://cdn.example.com/path/My%20Lecture.mp4?token=abc")
     assert remote["type"] == "remote"
     assert remote["url"].startswith("https://cdn.example.com/path/My%20Lecture.mp4")
     assert remote["name"] == "My Lecture"
 
-    assert app.evaluate("t => parseMediaSource(t)", "javascript:alert(1)") is None
-    assert app.evaluate("t => parseMediaSource(t)",
+    assert logic.evaluate("t => mediaLibrary.parseMediaSource(t)", "javascript:alert(1)") is None
+    assert logic.evaluate("t => mediaLibrary.parseMediaSource(t)",
                         "https://drive.google.com/drive/folders/1AbC_defGhijkLMNopQr") is None
 
 
@@ -82,8 +101,8 @@ def test_parse_media_source_variants(app):
     (5 * 1024 * 1024, "5.0 MB"),
     (2 * 1024 * 1024 * 1024, "2.0 GB"),
 ])
-def test_format_bytes(app, size, expected):
-    assert app.evaluate("n => formatBytes(n)", size) == expected
+def test_format_bytes(logic, size, expected):
+    assert logic.evaluate("n => mediaLibrary.formatBytes(n)", size) == expected
 
 
 def test_google_oauth_deployment_is_keyless_and_well_formed(app):
@@ -95,8 +114,8 @@ def test_google_oauth_deployment_is_keyless_and_well_formed(app):
     assert app.evaluate("localStorage.getItem('vso-google-config-v2')") is None
 
 
-def test_parse_vtt_basic(app):
-    cues = app.evaluate("t => parseVTT(t)",
+def test_parse_vtt_basic(logic):
+    cues = logic.evaluate("t => sidecars.parseVTT(t)",
         "WEBVTT\n\n00:01.000 --> 00:02.500\nHello\nworld\n\n00:03.000 --> 00:04.000\nBye\n")
     assert cues == [
         {"start": 1, "end": 2.5, "text": "Hello\nworld"},
@@ -104,23 +123,23 @@ def test_parse_vtt_basic(app):
     ]
 
 
-def test_parse_vtt_crlf_notes_tags_and_garbage(app):
-    cues = app.evaluate("t => parseVTT(t)",
+def test_parse_vtt_crlf_notes_tags_and_garbage(logic):
+    cues = logic.evaluate("t => sidecars.parseVTT(t)",
         "WEBVTT\r\n\r\nNOTE a comment\r\n\r\ngarbage block\r\n\r\n"
         "cue-id-1\r\n00:00:01.000 --> 00:00:02.000\r\n<i>styled</i> text\r\n")
     assert cues == [{"start": 1, "end": 2, "text": "styled text"}]
 
 
-def test_parse_vtt_sorts_and_handles_hours(app):
-    cues = app.evaluate("t => parseVTT(t)",
+def test_parse_vtt_sorts_and_handles_hours(logic):
+    cues = logic.evaluate("t => sidecars.parseVTT(t)",
         "WEBVTT\n\n01:00:00.000 --> 01:00:01.000\nlate\n\n00:00:05.000 --> 00:00:06.000\nearly\n")
     assert [c["text"] for c in cues] == ["early", "late"]
     assert cues[1]["start"] == 3600
 
 
-def test_parse_srt_content(app):
+def test_parse_srt_content(logic):
     """SRT (numeric index, comma decimals, no header) parses with the same parser."""
-    cues = app.evaluate("t => parseVTT(t)",
+    cues = logic.evaluate("t => sidecars.parseVTT(t)",
         "1\n00:00:01,000 --> 00:00:02,500\nHello SRT\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n")
     assert cues == [
         {"start": 1, "end": 2.5, "text": "Hello SRT"},
@@ -128,27 +147,27 @@ def test_parse_srt_content(app):
     ]
 
 
-def test_parse_vtt_empty_and_malformed(app):
-    assert app.evaluate("t => parseVTT(t)", "") == []
-    assert app.evaluate("t => parseVTT(t)", "WEBVTT\n\nnot a cue at all") == []
+def test_parse_vtt_empty_and_malformed(logic):
+    assert logic.evaluate("t => sidecars.parseVTT(t)", "") == []
+    assert logic.evaluate("t => sidecars.parseVTT(t)", "WEBVTT\n\nnot a cue at all") == []
 
 
-def test_parse_vtt_drops_nan_timings(app):
+def test_parse_vtt_drops_nan_timings(logic):
     """A garbage timing that still matches the --> regex must not create a NaN cue."""
-    cues = app.evaluate("t => parseVTT(t)",
+    cues = logic.evaluate("t => sidecars.parseVTT(t)",
         "WEBVTT\n\n::,, --> 00:01.000\nbroken\n\n00:02.000 --> 00:03.000\nok\n")
     assert [c["text"] for c in cues] == ["ok"]
 
 
-def test_parse_vtt_drops_zero_or_reversed_ranges(app):
-    cues = app.evaluate("t => parseVTT(t)",
+def test_parse_vtt_drops_zero_or_reversed_ranges(logic):
+    cues = logic.evaluate("t => sidecars.parseVTT(t)",
         "WEBVTT\n\n00:02.000 --> 00:01.000\nreverse\n\n"
         "00:03.000 --> 00:03.000\nzero\n\n00:04.000 --> 00:05.000\nok\n")
     assert cues == [{"start": 4, "end": 5, "text": "ok"}]
 
 
-def test_drive_query_literal_escapes_quotes_and_backslashes(app):
-    assert app.evaluate("v => escapeDriveQueryLiteral(v)", "folder\\part'quoted") == (
+def test_drive_query_literal_escapes_quotes_and_backslashes(logic):
+    assert logic.evaluate("v => mediaLibrary.escapeDriveQueryLiteral(v)", "folder\\part'quoted") == (
         "folder\\\\part\\'quoted"
     )
 
@@ -159,8 +178,8 @@ def test_drive_query_literal_escapes_quotes_and_backslashes(app):
     ("02:03,500", 123.5),
     ("45", 45),
 ])
-def test_to_seconds(app, text, expected):
-    assert app.evaluate("t => toSeconds(t)", text) == expected
+def test_to_seconds(logic, text, expected):
+    assert logic.evaluate("t => sidecars.toSeconds(t)", text) == expected
 
 
 @pytest.mark.parametrize("secs,expected", [
@@ -173,8 +192,8 @@ def test_to_seconds(app, text, expected):
     (float("inf"), "0:00"),
     (-5, "0:00"),   # YT getCurrentTime() can briefly report small negatives
 ])
-def test_fmt_time(app, secs, expected):
-    assert app.evaluate("s => fmtTime(s)", secs) == expected
+def test_fmt_time(logic, secs, expected):
+    assert logic.evaluate("s => sidecars.fmtTime(s)", secs) == expected
 
 
 @pytest.mark.parametrize("path,expected", [
@@ -183,8 +202,8 @@ def test_fmt_time(app, secs, expected):
     ("noext", {"dir": "", "base": "noext", "ext": ""}),
     ("a/b.c.d.webm", {"dir": "a", "base": "b.c.d", "ext": "webm"}),
 ])
-def test_base_split(app, path, expected):
-    assert app.evaluate("p => baseSplit(p)", path) == expected
+def test_base_split(logic, path, expected):
+    assert logic.evaluate("p => mediaLibrary.baseSplit(p)", path) == expected
 
 
 @pytest.mark.parametrize("name,expected", [
@@ -197,3 +216,33 @@ def test_base_split(app, path, expected):
 def test_mb_safe_name(app, name, expected):
     app.evaluate("n => { mbName.value = n; }", name)
     assert app.evaluate("() => mbSafeName()") == expected
+
+
+@pytest.mark.parametrize("url", [
+    "ftp://drive.google.com/file/d/1AbC_defGhijkLMNopQr/view",
+    "ftp://youtu.be/aircAruvnKk",
+    "mailto:team@youtube.com?v=aircAruvnKk",
+    "https://www.drive.google.com/drive/folders/1AbC_defGhijkLMNopQr",
+    "https://drive.usercontent.google.com/download?id=short",
+])
+def test_invalid_service_url_never_becomes_a_direct_stream(logic, url):
+    assert logic.evaluate("url => mediaLibrary.parseMediaSource(url)", url) is None
+
+
+def test_library_keeps_identity_and_matches_only_unambiguous_sidecars(logic):
+    assert logic.evaluate("""() => {
+        const file = name => new File(['data'], name);
+        const { videos } = mediaLibrary.indexFiles(['a/talk.mp4','b/talk.mp4','c/other.mp3'].map(file));
+        const original = videos[1];
+        const files = ['talk.txt','other.vtt','b/talk.json','0.mp3'].map(file);
+        const result = mediaLibrary.indexFiles(files, videos).videos;
+        return [result.indexOf(original), result.map(it => [it.dir, !!it.meta, !!it.vtt])];
+    }""") == [2, [["", False, False], ["a", False, False], ["b", True, False], ["c", False, True]]]
+
+
+def test_other_folder_cannot_replace_an_exact_match(logic):
+    assert logic.evaluate("""() => {
+        const files = ['a/talk.mp4', 'a/talk.json', 'b/talk.json', 'b/talk.srt'];
+        const {videos} = mediaLibrary.indexFiles(files.map(name => new File(['x'], name)));
+        return [videos[0].meta.name, !!videos[0].vtt];
+    }""") == ["a/talk.json", False]

@@ -74,7 +74,7 @@ def test_alert_when_no_playable_videos(app):
 def test_index_files_grouping(app):
     res = app.evaluate("""() => {
         const mk = n => new File(['x'], n);
-        const { videos, orphans } = indexFiles([
+        const { videos, orphans } = mediaLibrary.indexFiles([
             mk('a.mp4'), mk('a.vtt'), mk('a.json'), mk('a.txt'),
             mk('b.webm'), mk('b.txt'),
             mk('c.vtt'),
@@ -90,7 +90,7 @@ def test_index_files_grouping(app):
 def test_mp3_is_a_fallback_when_no_video_shares_its_name(app):
     res = app.evaluate("""() => {
         const mk = n => new File(['x'], n);
-        const { videos, orphans } = indexFiles([
+        const { videos, orphans } = mediaLibrary.indexFiles([
             mk('talk.mp4'), mk('talk.mp3'), mk('talk.srt'),   // video wins
             mk('ep1.MP3'), mk('ep1.vtt'), mk('ep1.json'),     // audio only, upper-case extension
             mk('sub/ep2.mp3'),                                // audio in a subfolder

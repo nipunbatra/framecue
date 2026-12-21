@@ -133,7 +133,7 @@ def test_touch_exit(browser, http_root, width, height):
 def test_caption_comments_whitespace_and_invalid_ranges(app, newline):
     raw = "\ufeffWEBVTT\n\nNOTE\n1 --> 3\nnot a caption\n \n1..5 --> 2\nbad\n\t\n"
     raw += "00:01,500 --> 00:03,000 align:start\nHello\n\n4 --> 5\n<i></i>"
-    assert app.evaluate("text => parseVTT(text)", raw.replace("\n", newline)) == [
+    assert app.evaluate("text => sidecars.parseVTT(text)", raw.replace("\n", newline)) == [
         {"start": 1.5, "end": 3, "text": "Hello"}]
 
 
@@ -244,7 +244,7 @@ def test_saved_clock_fits_after_resize_and_hour_rollover(app, width):
         app.evaluate("t => ytPlayer.seekTo(t)", seconds)
         app.wait_for_function("""t => {
             const r = clockEl.getBoundingClientRect(), stage = stageDiv.getBoundingClientRect();
-            return clockEl.textContent === fmtTime(t) + ' / 102:13:20' &&
+            return clockEl.textContent === sidecars.fmtTime(t) + ' / 102:13:20' &&
                 r.left >= stage.left - 1 && r.right <= stage.right + 1 &&
                 r.top >= stage.top - 1 && r.bottom <= stage.bottom + 1;
         }""", arg=seconds, timeout=3000)

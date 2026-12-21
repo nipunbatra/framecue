@@ -145,7 +145,7 @@ def test_directory_drop_drains_batches_and_skips_unreadable_files(app):
             Array.from({length:100}, (_,i)=>file(i+'.m4a')),
             [file(''), folder('sub', [[file('more.aac'), file('more.vtt')]])]
         ])], out);
-        const {videos} = indexFiles(out);
+        const {videos} = mediaLibrary.indexFiles(out);
         return [videos.length, videos.some(v=>v.dir==='root/sub' && v.vtt && v.audio)];
     }""") == [101, True]
 
@@ -170,3 +170,15 @@ def test_audio_recovery_after_mislabeled_video_failure(app):
     add_files(app, ("clip.mp3", "audio/mpeg", TONE))
     app.wait_for_function("video.currentTime > .1 && items[0].audio", timeout=5000)
     assert app.text_content(".tag.audio") == "♪ mp3"
+
+
+def test_audio_stays_buffering_until_playback_resumes(app):
+    add_files(app, ("tone.mp3", "audio/mpeg", TONE))
+    app.wait_for_function("video.currentTime > .1 && !video.paused")
+    assert app.evaluate("""() => {
+        const events = ['waiting', 'stalled', 'canplay', 'playing'];
+        return events.map(type => {
+            video.dispatchEvent(new Event(type));
+            return document.querySelector('#audioState').textContent;
+        });
+    }""") == ["Buffering", "Buffering", "Buffering", "Playing"]

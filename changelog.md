@@ -11,6 +11,8 @@ Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 g
 - Keyboard shortcuts and menu buttons use the same actions and size limits. Cancelling a touch drag releases its listeners and preserves the last position.
 - Metadata preview and playback share a text renderer. JSON export preserves keys that match JavaScript property names and uses the same download helper as the standalone app.
 - Drive sign-in and retry share one setup path. Closing a picker invalidates its callbacks, and a late folder response cannot clear a newer session.
+- Separated file matching and caption parsing from the player UI. Metadata and subtitles load independently, reuse unchanged files and discard stale reads after edits.
+- Updating metadata or detecting audio now refreshes just the current recording’s tags. Google sign-in and YouTube share script loading, timeout cleanup and retry handling.
 - Added regression tests for idle controls, timer placement, dialog focus, cancelled requests, keyboard controls, metadata export and the separation of private and public requests.
 
 ## v2026.12.17 — Audio playback and subtitle timing

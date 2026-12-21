@@ -693,25 +693,276 @@
   </div>
 </div>
 
-<script>
-const videoExts = ['mp4','webm','m4v','ogv','mov','mkv','avi','3gp','3g2','mpg','mpeg','ts','m2ts'];
-const audioExts = ['mp3','m4a','aac','wav','flac','ogg','oga','opus','weba','m4b','mp2','aif','aiff','amr','caf','wma'];
-const sideExts = ['vtt','srt','json','txt'];
-// MPEG and Ogg can contain either kind of track. Use the MIME hint for
-// grouping and the decoded dimensions for the actual playback view.
-function mediaKind(ext, mime=''){
-  if (sideExts.includes(ext)) return null;
-  mime = (mime || '').toLowerCase();
-  if (mime.startsWith('audio/')) return 'audio';
-  if (mime.startsWith('video/')) return 'video';
-  if (mime.startsWith('application/vnd.google-apps.')) return null;
-  if (videoExts.includes(ext)) return 'video';
-  if (audioExts.includes(ext)) return 'audio';
-  return null;
-}
+<script id="media-library">
+const mediaLibrary = (() => {
+  // File matching and merging have no player or DOM dependencies.
+  const videoExts = ['mp4','webm','m4v','ogv','mov','mkv','avi','3gp','3g2','mpg','mpeg','ts','m2ts'];
+  const audioExts = ['mp3','m4a','aac','wav','flac','ogg','oga','opus','weba','m4b','mp2','aif','aiff','amr','caf','wma'];
+  const sideExts = ['vtt','srt','json','txt'];
+  // MPEG and Ogg can contain either kind of track. Use the MIME hint for
+  // grouping and the decoded dimensions for the actual playback view.
+  function mediaKind(ext, mime=''){
+    if (sideExts.includes(ext)) return null;
+    mime = (mime || '').toLowerCase();
+    if (mime.startsWith('audio/')) return 'audio';
+    if (mime.startsWith('video/')) return 'video';
+    if (mime.startsWith('application/vnd.google-apps.')) return null;
+    if (videoExts.includes(ext)) return 'video';
+    if (audioExts.includes(ext)) return 'audio';
+    return null;
+  }
+  const localKey = (dir, name) => JSON.stringify([dir, name]);
+  const compareItems = (a, b) => (a.dir + a.name).localeCompare(b.dir + b.name);
+
+  function baseSplit(path){
+    const slash = path.lastIndexOf('/');
+    const dir = slash >= 0 ? path.slice(0, slash) : '';
+    const name = path.slice(slash+1);
+    const dot = name.lastIndexOf('.');
+    const base = dot >= 0 ? name.slice(0,dot) : name;
+    const ext = dot >= 0 ? name.slice(dot+1).toLowerCase() : '';
+    return {dir, base, ext};
+  }
+
+  function indexFiles(fileList, existing=[]){
+    const groups = new Map();
+    for (const f of fileList){
+      const path = f.webkitRelativePath || f.name;
+      const {dir, base, ext} = baseSplit(path);
+      const key = localKey(dir, base);
+      const kind = mediaKind(ext, f.type);
+      if (!kind && !sideExts.includes(ext)) continue;
+      if (!groups.has(key)) groups.set(key, {dir, base, exts:Object.create(null), rank:Infinity});
+      const g = groups.get(key);
+      if (!kind){ g.exts[ext] = f; continue; }
+      const formats = kind === 'video' ? videoExts : audioExts;
+      const priority = formats.indexOf(ext);
+      const rank = (kind === 'video' ? 0 : videoExts.length + 1) + (priority < 0 ? formats.length : priority);
+      if (rank <= g.rank){
+        g.rank = rank;
+        g.file = f;
+        g.audio = kind === 'audio';
+      }
+    }
+    const videos = [], orphans = [];
+    for (const [key, g] of groups){
+      const vtt = g.exts['vtt'] || g.exts['srt'] || null;
+      const meta = g.exts['json'] || g.exts['txt'] || null;
+      const metaType = g.exts['json'] ? 'json' : (g.exts['txt'] ? 'txt' : null);
+      if (!g.file){
+        orphans.push({ key, base: g.base, dir: g.dir, vtt, meta, metaType });
+        continue;
+      }
+      videos.push({ key, name: g.base, dir: g.dir, video: g.file, audio: g.audio, vtt, meta, metaType });
+    }
+    return { videos: mergeRecordings(existing, videos, orphans), orphans };
+  }
+
+  function attachSidecars(item, {vtt, meta, metaType}){
+    if (vtt){ item.vtt = vtt; item.offset = 0; }
+    if (meta){ item.meta = meta; item.metaType = metaType; }
+  }
+
+  // Keep existing records by reference so a resort cannot change what is playing.
+  function mergeRecordings(existing, incoming, orphans=[]){
+    if (!existing.length && !orphans.length) return incoming.sort(compareItems);
+    const records = new Map(existing.map(item => [item.key, item]));
+    for (const source of incoming){
+      const item = records.get(source.key);
+      if (!item){ records.set(source.key, source); continue; }
+      if (source.type){
+        Object.assign(item, source); // refresh a link without replacing its local attachments
+        continue;
+      }
+      if (!source.audio || item.audio || item.failedMpeg){
+        item.video = source.video;
+        item.audio = source.audio;
+        item.failedMpeg = false;
+        item.offset = 0;
+      }
+      attachSidecars(item, source);
+    }
+    if (orphans.length){
+      const byName = new Map();
+      for (const item of records.values()){
+        byName.set(item.name, byName.has(item.name) ? null : item);
+      }
+      for (const sidecar of orphans){
+        const target = records.get(sidecar.key) || byName.get(sidecar.base);
+        if (!target) continue;
+        // A bare file can match by name. Two known local paths must agree.
+        if (!target.type && sidecar.dir && target.dir && target.dir !== sidecar.dir) continue;
+        attachSidecars(target, sidecar);
+      }
+    }
+    return [...records.values()].sort(compareItems);
+  }
+
+  function parseYouTubeId(text){
+    // tolerate URLs pasted with wrapping quotes/brackets or trailing punctuation
+    text = (text || '').trim().replace(/^[<('"\s]+|[>)'".,;\s]+$/g, '');
+    if (/^[A-Za-z0-9_-]{11}$/.test(text)) return text;   // bare video ID
+    // Only supply a missing scheme. Do not reinterpret mailto: or other links.
+    const u = webUrl(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : 'https://' + text);
+    if (!u) return null;
+    const host = u.hostname.replace(/^(www\.|m\.|music\.)/,'');
+    let id = null;
+    if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+    else if (host === 'youtube.com' || host === 'youtube-nocookie.com'){
+      id = u.searchParams.get('v');
+      if (!id){
+        const m = u.pathname.match(/^\/(?:embed|shorts|live|v)\/([A-Za-z0-9_-]{11})/);
+        if (m) id = m[1];
+      }
+    }
+    return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+  }
+
+  function webUrl(text){
+    try {
+      const url = new URL(text);
+      return ['http:', 'https:'].includes(url.protocol) ? url : null;
+    } catch { return null; }
+  }
+  const driveHosts = new Set(['drive.google.com', 'drive.usercontent.google.com']);
+  function parseGoogleDriveId(u){
+    let id = u.searchParams.get('id');
+    if (!id){
+      const m = u.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{10,})(?:\/|$)/);
+      if (m) id = m[1];
+    }
+    return id && /^[A-Za-z0-9_-]{10,}$/.test(id) ? id : null;
+  }
+  function driveStreamUrl(id){
+    return 'https://drive.usercontent.google.com/download?id=' + encodeURIComponent(id) + '&export=download&confirm=t';
+  }
+  function remoteBaseName(u){
+    let leaf = u.pathname.split('/').filter(Boolean).pop() || u.hostname;
+    try { leaf = decodeURIComponent(leaf); } catch(e){}
+    const { base } = baseSplit(leaf);
+    return (base || u.hostname).slice(0, 120);
+  }
+  function parseMediaSource(text){
+    const raw = (text || '').trim();
+    const ytId = parseYouTubeId(raw);
+    if (ytId) return { type: 'yt', id: ytId };
+    const u = webUrl(raw);
+    if (!u) return null;
+    if (!driveHosts.has(u.hostname.replace(/^www\./, ''))) return { type: 'remote', url: u.href, name: remoteBaseName(u) };
+    const driveId = parseGoogleDriveId(u);
+    if (driveId) return {
+      type: 'gdrive', id: driveId, mediaUrl: driveStreamUrl(driveId),
+      originalUrl: 'https://drive.google.com/file/d/' + driveId + '/view',
+    };
+    return null; // malformed Drive links must never start a direct stream
+  }
+
+  function formatBytes(bytes){
+    if (!isFinite(bytes) || bytes <= 0) return '0 B';
+    const units = ['B','KB','MB','GB'];
+    const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+    const n = bytes / Math.pow(1024, i);
+    return (n >= 10 || i === 0 ? n.toFixed(0) : n.toFixed(1)) + ' ' + units[i];
+  }
+  function escapeDriveQueryLiteral(value){
+    return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  }
+  const fileTypes = ['video/*','audio/*', ...[...videoExts, ...audioExts, ...sideExts].map(e => '.' + e)].join(',');
+  return { fileTypes, mediaKind, baseSplit, indexFiles, mergeRecordings, attachSidecars, parseMediaSource, formatBytes, escapeDriveQueryLiteral };
+})();
+</script>
+<script id="sidecars">
+const sidecars = (() => {
+  function fmtTime(s){
+    if (!isFinite(s) || s < 0) s = 0;
+    s = Math.floor(s);
+    const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
+    const mm = h ? String(m).padStart(2,'0') : String(m);
+    return (h ? h+':' : '') + mm + ':' + String(sec).padStart(2,'0');
+  }
+
+  function metadataObject(text){
+    const obj = JSON.parse(text.replace(/^\uFEFF/, ''));
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
+  }
+  function currentFields(text, type){
+    if (type !== 'json' || !text) return null;
+    try { return metadataObject(text); } catch { return null; } // show malformed files as text
+  }
+  const fieldText = value => typeof value === 'object' ? JSON.stringify(value) : String(value);
+  function toSeconds(t){
+    t = t.trim().replace(',', '.');
+    const p = t.split(':').map(parseFloat);
+    if (p.length===3) return p[0]*3600 + p[1]*60 + p[2];
+    if (p.length===2) return p[0]*60 + p[1];
+    return p[0] || 0;
+  }
+  function parseVTT(text){
+    const res = [];
+    text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    for (const block of text.split(/\n[ \t]*\n/)){
+      if (/^NOTE(?:\s|$)/.test(block.trimStart())) continue;
+      const lines = block.split('\n').filter(l => l.trim() !== '');
+      if (!lines.length) continue;
+      const timing = lines.find(l => l.includes('-->'));
+      if (!timing) continue;
+      const m = timing.match(/^\s*((?:\d+:){0,2}\d+(?:[.,]\d+)?)\s*-->\s*((?:\d+:){0,2}\d+(?:[.,]\d+)?)(?:\s|$)/);
+      if (!m) continue;
+      const idx = lines.indexOf(timing);
+      const txt = lines.slice(idx+1).join('\n').replace(/<[^>]+>/g,'');
+      const start = toSeconds(m[1]), end = toSeconds(m[2]);
+      if (!txt.trim() || !isFinite(start) || !isFinite(end) || end <= start) continue;
+      res.push({ start, end, text: txt });
+    }
+    res.sort((a,b)=>a.start-b.start);
+    return res;
+  }
+
+  // Prefix maxima keep the earliest matching cue even for overlapping subtitles.
+  function indexCues(cues){
+    let latest = 0;
+    const cueEnds = cues.map(c => latest = Math.max(latest, c.end));
+    return function cueAt(t){
+      let lo = 0, hi = cues.length;
+      while (lo < hi){
+        const mid = (lo + hi) >>> 1;
+        if (cueEnds[mid] < t) lo = mid + 1;
+        else hi = mid;
+      }
+      return cues[lo]?.start <= t ? cues[lo] : null;
+    };
+  }
+
+  // Each attachment owns its pending read. File and Blob objects are immutable.
+  // Reuse an unchanged attachment and discard results after replacement or editing.
+  function sidecarReader(apply, onError = error => console.warn('Could not load attachment', error)){
+    let current;
+    return function read(file, type, text){
+      if (current && current.file === file && current.type === type && text === undefined) return current.pending;
+      const request = { file, type };
+      current = request;
+      apply(text ?? null, text === undefined ? null : type);
+      if (!file || text !== undefined) return;
+      request.pending = (async () => {
+        try {
+          const value = await file.text();
+          if (request === current) apply(value, type, file);
+        } catch (error){
+          if (request !== current) return;
+          current = null; // allow a retry
+          onError(error);
+        }
+      })();
+      return request.pending;
+    };
+  }
+  return { fmtTime, toSeconds, parseVTT, indexCues, metadataObject, currentFields, fieldText, sidecarReader };
+})();
+</script>
+<script id="player">
 const $ = id => document.getElementById(id);
 $('openMedia').onclick = () => $('fileInput').click();
-$('fileInput').accept = ['video/*','audio/*', ...[...videoExts, ...audioExts, ...sideExts].map(e => '.' + e)].join(',');
+$('fileInput').accept = mediaLibrary.fileTypes;
 const video = $('video');
 const metaEl = $('meta');
 const subsEl = $('subs');
@@ -725,7 +976,7 @@ const loadText = $('loadText');
 let items = [];
 let cues = [];
 let activeIdx = -1;
-let curKey = null;
+const currentItem = () => items[activeIdx];
 let curObjUrl = null;
 let showMeta = true, showSubs = true, showClock = true;
 let remoteController = null;
@@ -746,13 +997,9 @@ const GOOGLE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 const GOOGLE_OAUTH_CLIENT_ID = '754571415429-dve19qtjfntr104sk8a70tb4rt79mgsc.apps.googleusercontent.com';
 // Remove configuration saved by older builds, including retired Picker API keys.
 try { RETIRED_GOOGLE_CONFIG_KEYS.forEach(key => localStorage.removeItem(key)); } catch(_e){}
-let googleLibrariesPromise = null, googleTokenClient = null;
+let googleTokenClient = null;
 let googleAccessToken = null, googleTokenExpiresAt = 0;
 let googleAuthPending = false;
-
-const localKey = (dir, name) => JSON.stringify([dir, name]);
-const itemKey = it => it.key || localKey(it.dir, it.name);
-const compareItems = (a, b) => (a.dir + a.name).localeCompare(b.dir + b.name);
 
 function hasGoogleToken(){ return !!googleAccessToken && Date.now() < googleTokenExpiresAt; }
 
@@ -788,108 +1035,63 @@ function setLoadStatus(message='', progress=null, kind=''){
   }
 }
 
-function fmtTime(s){
-  if (!isFinite(s) || s < 0) s = 0;
-  s = Math.floor(s);
-  const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
-  const mm = h ? String(m).padStart(2,'0') : String(m);
-  return (h ? h+':' : '') + mm + ':' + String(sec).padStart(2,'0');
-}
-
-/* ---------- indexing files into video + sibling assets ---------- */
-function baseSplit(path){
-  const slash = path.lastIndexOf('/');
-  const dir = slash >= 0 ? path.slice(0, slash) : '';
-  const name = path.slice(slash+1);
-  const dot = name.lastIndexOf('.');
-  const base = dot >= 0 ? name.slice(0,dot) : name;
-  const ext = dot >= 0 ? name.slice(dot+1).toLowerCase() : '';
-  return {dir, base, ext};
-}
-
-function indexFiles(fileList){
-  const groups = new Map();
-  for (const f of fileList){
-    const path = f.webkitRelativePath || f.name;
-    const {dir, base, ext} = baseSplit(path);
-    const key = localKey(dir, base);
-    const kind = mediaKind(ext, f.type);
-    if (!kind && !sideExts.includes(ext)) continue;
-    if (!groups.has(key)) groups.set(key, {dir, base, exts:Object.create(null), rank:Infinity});
-    const g = groups.get(key);
-    if (!kind){ g.exts[ext] = f; continue; }
-    const formats = kind === 'video' ? videoExts : audioExts;
-    const priority = formats.indexOf(ext);
-    const rank = (kind === 'video' ? 0 : videoExts.length + 1) + (priority < 0 ? formats.length : priority);
-    if (rank <= g.rank){
-      g.rank = rank;
-      g.file = f;
-      g.audio = kind === 'audio';
-    }
-  }
-  const videos = [], orphans = [];
-  for (const g of groups.values()){
-    const vtt = g.exts['vtt'] || g.exts['srt'] || null;
-    const meta = g.exts['json'] || g.exts['txt'] || null;
-    const metaType = g.exts['json'] ? 'json' : (g.exts['txt'] ? 'txt' : null);
-    if (!g.file){
-      if (vtt || meta) orphans.push({ dir: g.dir, base: g.base, vtt, meta, metaType });
-      continue;
-    }
-    videos.push({ name: g.base, dir: g.dir, video: g.file, audio: g.audio, vtt, meta, metaType });
-  }
-  videos.sort(compareItems);
-  return { videos, orphans };
-}
-
-function addFiles(fileList){
-  const { videos, orphans } = indexFiles(fileList);
-  // merge with existing by dir+name (so dropping more files augments)
-  const map = new Map(items.map(i => [itemKey(i), i]));
-  const activeFile = items[activeIdx]?.video;
-  let activeTouched = false;
-  for (const it of videos){
-    const k = itemKey(it);
-    if (map.has(k)){
-      const e = map.get(k);
-      if (k === curKey && (it.vtt || it.meta)) activeTouched = true;
-      if (!it.audio || e.audio || e.failedMpeg){
-        e.offset = 0;
-        e.video = it.video;
-        e.audio = it.audio;
-        e.failedMpeg = false;
-      }
-      if (it.vtt){ e.vtt = it.vtt; e.offset = 0; }
-      if (it.meta){ e.meta = it.meta; e.metaType = it.metaType; }
-    } else { map.set(k, it); }
-  }
-  // sidecars with no same-named video attach to an existing item by base name —
-  // adds subs/meta to an already-loaded video or a YouTube item (whose name is the video ID)
-  // Only use the bare filename when there is one unambiguous target.
-  const byName = new Map();
-  if (orphans.length) for (const it of map.values()){
-    byName.set(it.name, byName.has(it.name) ? null : it);
-  }
-  for (const o of orphans){
-    const t = map.get(localKey(o.dir, o.base)) || byName.get(o.base);
-    if (!t) continue;
-    if (o.vtt){ t.vtt = o.vtt; t.offset = 0; }
-    if (o.meta){ t.meta = o.meta; t.metaType = o.metaType; }
-    if (itemKey(t) === curKey) activeTouched = true;
-  }
-  items = [...map.values()].sort(compareItems);
-  // keep the currently-playing item selected even though the list re-sorted
-  activeIdx = curKey ? items.findIndex(it => itemKey(it) === curKey) : -1;
+/* ---------- media library view ---------- */
+function updateLibrary(next, selected, play){
+  items = next;
+  activeIdx = items.indexOf(selected);
   renderList();
-  if (activeIdx < 0 && items.length) load(0);
-  else if (activeIdx >= 0 && activeFile !== items[activeIdx].video) load(activeIdx);
-  else if (activeTouched) loadSides(items[activeIdx]);
+  if (!selected) load(0);
+  else if (play) load(activeIdx);
+  else loadSides(selected);
+}
+function addFiles(fileList){
+  const active = currentItem(), previousFile = active?.video;
+  const { videos } = mediaLibrary.indexFiles(fileList, items);
+  updateLibrary(videos, active, active?.video !== previousFile);
   if (!items.length && fileList.length){
     alert('No playable videos or audio found. Pick a media file such as MP4, MPEG, M4A, AAC or MP3 (or a folder containing them). ' +
       'Subtitle (.vtt/.srt) and metadata (.json/.txt) files attach to a media file with the same base name.');
   }
 }
 
+function openLinkedItem(source){
+  const next = mediaLibrary.mergeRecordings(items, [source]);
+  const item = next.find(it => it.key === source.key);
+  updateLibrary(next, item, true);
+  return item;
+}
+function addParsedSource(source, buffer=false){
+  if (source.type === 'yt') return addYouTube(source.id);
+  if (source.type === 'gdrive') return openLinkedItem({
+    key: 'gdrive||' + source.id, name: source.id, dir: 'google-drive', type: 'gdrive',
+    driveId: source.id, mediaUrl: source.mediaUrl, originalUrl: source.originalUrl, buffer,
+  });
+  const url = new URL(source.url);
+  return openLinkedItem({
+    key: 'remote||' + source.url, name: source.name, dir: url.hostname, type: 'remote',
+    format: mediaLibrary.baseSplit(url.pathname).ext, mediaUrl: source.url, originalUrl: source.url, buffer,
+  });
+}
+
+function recordingTags(it){
+  const tags = element('div', 'tags');
+  const addTag = (cls, text, on=true) => tags.append(element('span', 'tag ' + cls + (on ? ' on' : ''), text));
+  if (it.type === 'yt') addTag('yt', '▶ youtube');
+  if (it.type === 'gdrive') addTag('drive', 'drive');
+  if (it.type === 'gdrive-auth') addTag('drive', 'my drive');
+  if (it.type === 'remote') addTag('remote', 'web');
+  if (it.audio){
+    const format = it.video ? mediaLibrary.baseSplit(it.video.name).ext : it.format;
+    addTag('audio', '♪ ' + (format || 'audio'));
+  }
+  if (it.buffer) addTag('buffer', 'full buffer');
+  addTag('sub', it.vtt ? 'subtitles' : 'no subs', !!it.vtt);
+  addTag('meta', it.meta ? ('meta·' + it.metaType) : 'no meta', !!it.meta);
+  return tags;
+}
+function refreshActiveTags(){
+  listEl.children[activeIdx]?.querySelector('.tags')?.replaceWith(recordingTags(currentItem()));
+}
 function renderList(){
   if (!items.length){ return; }
   const multiDir = new Set(items.map(it => it.dir)).size > 1;
@@ -898,20 +1100,7 @@ function renderList(){
     const div = element('div', i === activeIdx ? 'item active' : 'item');
     div.append(element('div', 'name', it.name));
     if (multiDir && it.dir) div.append(element('div', 'dir', it.dir));
-    const tags = element('div', 'tags');
-    const addTag = (cls, text, on=true) => tags.append(element('span', 'tag ' + cls + (on ? ' on' : ''), text));
-    if (it.type === 'yt') addTag('yt', '▶ youtube');
-    if (it.type === 'gdrive') addTag('drive', 'drive');
-    if (it.type === 'gdrive-auth') addTag('drive', 'my drive');
-    if (it.type === 'remote') addTag('remote', 'web');
-    if (it.audio){
-      const format = it.video ? baseSplit(it.video.name).ext : it.format;
-      addTag('audio', '♪ ' + (format || 'audio'));
-    }
-    if (it.buffer) addTag('buffer', 'full buffer');
-    addTag('sub', it.vtt ? 'subtitles' : 'no subs', !!it.vtt);
-    addTag('meta', it.meta ? ('meta·' + it.metaType) : 'no meta', !!it.meta);
-    div.appendChild(tags);
+    div.append(recordingTags(it));
     div.onclick = () => { load(i); setLibraryOpen(false); };
     rows.appendChild(div);
   });
@@ -919,34 +1108,6 @@ function renderList(){
 }
 
 /* ---------- VTT parsing & sync ---------- */
-function toSeconds(t){
-  t = t.trim().replace(',', '.');
-  const p = t.split(':').map(parseFloat);
-  if (p.length===3) return p[0]*3600 + p[1]*60 + p[2];
-  if (p.length===2) return p[0]*60 + p[1];
-  return p[0] || 0;
-}
-function parseVTT(text){
-  const res = [];
-  text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  for (const block of text.split(/\n[ \t]*\n/)){
-    if (/^NOTE(?:\s|$)/.test(block.trimStart())) continue;
-    const lines = block.split('\n').filter(l => l.trim() !== '');
-    if (!lines.length) continue;
-    const timing = lines.find(l => l.includes('-->'));
-    if (!timing) continue;
-    const m = timing.match(/^\s*((?:\d+:){0,2}\d+(?:[.,]\d+)?)\s*-->\s*((?:\d+:){0,2}\d+(?:[.,]\d+)?)(?:\s|$)/);
-    if (!m) continue;
-    const idx = lines.indexOf(timing);
-    const txt = lines.slice(idx+1).join('\n').replace(/<[^>]+>/g,'');
-    const start = toSeconds(m[1]), end = toSeconds(m[2]);
-    if (!txt.trim() || !isFinite(start) || !isFinite(end) || end <= start) continue;
-    res.push({ start, end, text: txt });
-  }
-  res.sort((a,b)=>a.start-b.start);
-  return res;
-}
-
 let lastCueText = null, lastClock = null;
 function renderSubs(txt){
   subsEl.replaceChildren();
@@ -956,16 +1117,7 @@ function renderSubs(txt){
     subsEl.append(element('span', '', line));
   });
 }
-let cueEnds = [];
-function cueAt(t){
-  let lo = 0, hi = cues.length;
-  while (lo < hi){
-    const mid = (lo + hi) >>> 1;
-    if (cueEnds[mid] < t) lo = mid + 1;
-    else hi = mid;
-  }
-  return cues[lo]?.start <= t ? cues[lo] : null;
-}
+let cueAt = sidecars.indexCues([]);
 let noticeTimer;
 function showNotice(text){
   clearTimeout(noticeTimer);
@@ -974,7 +1126,7 @@ function showNotice(text){
   noticeTimer = setTimeout(() => $('playNotice').classList.add('hidden'), 1100);
 }
 function syncLabel(){
-  const offset = items[activeIdx]?.offset || 0;
+  const offset = currentItem()?.offset || 0;
   const text = 'Subtitles · ' + (offset > 0 ? '+' : '') + offset.toFixed(2) + ' s';
   $('syncLabel').textContent = cues.length ? text : 'No subtitles';
   $('earlier').disabled = !cues.length || offset <= -60;
@@ -984,7 +1136,7 @@ function syncLabel(){
 }
 function adjustSync(step){
   if (!cues.length || activeIdx < 0) return;
-  const it = items[activeIdx];
+  const it = currentItem();
   it.offset = step ? Math.max(-60, Math.min(60, (it.offset || 0) + step)) : 0;
   const label = syncLabel();
   if (menuOpen) positionAppMenu();
@@ -999,7 +1151,7 @@ function tick(){
     if (activeIdx < 0) return;
     const t = curTime();
     if (showClock){
-      const now = fmtTime(t), duration = fmtTime(curDur());
+      const now = sidecars.fmtTime(t), duration = sidecars.fmtTime(curDur());
       const tc = now + '|' + duration;
       if (tc !== lastClock){
         $('elapsed').textContent = now;
@@ -1008,7 +1160,7 @@ function tick(){
       }
     }
     if (showSubs && cues.length){
-      const cue = cueAt(t - (items[activeIdx]?.offset || 0));
+      const cue = cueAt(t - (currentItem()?.offset || 0));
       const txt = cue ? cue.text : '';
       if (txt !== lastCueText){
         renderSubs(txt);
@@ -1022,26 +1174,17 @@ function tick(){
 requestAnimationFrame(tick);
 
 /* ---------- metadata rendering ---------- */
-function metadataObject(text){
-  const obj = JSON.parse(text.replace(/^\uFEFF/, ''));
-  return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
-}
-function currentFields(text, type){
-  if (type !== 'json' || !text) return null;
-  try { return metadataObject(text); } catch { return null; } // show malformed files as text
-}
-const fieldText = value => typeof value === 'object' ? JSON.stringify(value) : String(value);
 function renderFields(target, fields){
   target.replaceChildren();
   for (const [key, value] of fields){
     const row = element('div');
-    row.append(element('span', 'k', key + ':'), ' ' + fieldText(value));
+    row.append(element('span', 'k', key + ':'), ' ' + sidecars.fieldText(value));
     target.append(row);
   }
 }
 function renderMeta(text, type){
   if (!showMeta || !text){ metaEl.replaceChildren(); return; }
-  const obj = currentFields(text, type);
+  const obj = sidecars.currentFields(text, type);
   if (obj) renderFields(metaEl, Object.entries(obj));
   else metaEl.textContent = text;
 }
@@ -1051,44 +1194,29 @@ let curMetaText = null, curMetaType = null;
 function updateClockVisibility(){
   clockEl.classList.toggle('hide', !(showClock && activeIdx >= 0));
 }
-let sideGeneration = 0;
-async function loadSides(it){
-  const generation = ++sideGeneration;
-  curMetaText = null; curMetaType = null;
-  renderMeta(null, null);
-  cues = [];
-  cueEnds = [];
-  syncLabel();
+const readCaptions = sidecars.sidecarReader(text => {
+  cues = text ? sidecars.parseVTT(text) : [];
+  cueAt = sidecars.indexCues(cues);
   lastCueText = null;
-  subsEl.innerHTML = '';
-  let newCues = [];
-  if (it.vtt){
-    try { newCues = parseVTT(await it.vtt.text()); } catch(e){ console.warn('subtitle parse failed', e); }
-  }
-  if (generation !== sideGeneration) return;   // user switched items while the file was being read
-  cues = newCues;
+  subsEl.replaceChildren();
   syncLabel();
-  // Prefix maxima keep the earliest matching subtitle even for overlapping cues.
-  let latest = 0;
-  cueEnds = cues.map(c => latest = Math.max(latest, c.end));
-  if (it.meta){
-    try {
-      const text = await it.meta.text();
-      if (generation !== sideGeneration) return;
-      curMetaText = text;
-      curMetaType = it.metaType;
-    } catch(e){ console.warn('metadata read failed', e); }
-  }
-  renderMeta(curMetaText, curMetaType);
+});
+const readMetadata = sidecars.sidecarReader((text, type) => {
+  curMetaText = text;
+  curMetaType = type;
+  renderMeta(text, type);
+});
+function loadSides(item){
+  return Promise.all([readCaptions(item.vtt), readMetadata(item.meta, item.metaType)]);
 }
 
 const MAX_BUFFER_BYTES = 1024 * 1024 * 1024; // protect the tab from accidental multi-GB allocations
 function releaseObjectUrl(){
   if (curObjUrl){ URL.revokeObjectURL(curObjUrl); curObjUrl = null; }
 }
-function clearAudioView(){
-  $('audioView').classList.add('hidden');
-  $('audioTitle').textContent = '';
+function setAudioView(title=''){
+  $('audioView').classList.toggle('hidden', !title);
+  $('audioTitle').textContent = title;
 }
 // Invalidate outstanding work before detaching media. Disconnect and source
 // selection must both release the same resources, even during a download.
@@ -1096,7 +1224,7 @@ function resetPlayback(){
   remoteController?.abort();
   remoteController = null;
   setLoadStatus();
-  clearAudioView();
+  setAudioView();
   video.pause();
   video.removeAttribute('src');
   video.load();
@@ -1160,12 +1288,12 @@ async function bufferRemoteSource(it){
       onProgress: (received, total) => {
         if (signal.aborted) return;
         const amount = total ? Math.round(received / total * 100) : null;
-        setLoadStatus(`Buffering ${label}… ${total ? amount + '%' : formatBytes(received)}`, amount);
+        setLoadStatus(`Buffering ${label}… ${total ? amount + '%' : mediaLibrary.formatBytes(received)}`, amount);
       },
     });
-    if (signal.aborted || itemKey(it) !== curKey) return;
+    if (signal.aborted || it !== currentItem()) return;
     curObjUrl = URL.createObjectURL(blob);
-    setLoadStatus(`Buffered ${formatBytes(received)}. Starting playback…`, 100);
+    setLoadStatus(`Buffered ${mediaLibrary.formatBytes(received)}. Starting playback…`, 100);
     playHtmlSource(curObjUrl);
   } catch(e){
     if (e.name === 'AbortError' || signal.aborted) return;
@@ -1184,26 +1312,19 @@ async function bufferRemoteSource(it){
     if (remoteController?.signal === signal) remoteController = null;
   }
 }
-function formatBytes(bytes){
-  if (!isFinite(bytes) || bytes <= 0) return '0 B';
-  const units = ['B','KB','MB','GB'];
-  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-  const n = bytes / Math.pow(1024, i);
-  return (n >= 10 || i === 0 ? n.toFixed(0) : n.toFixed(1)) + ' ' + units[i];
-}
 async function load(i){
   const it = items[i];
   if (!it) return;
   resetPlayback();
   $('playNotice').classList.add('hidden');
   activeIdx = i;
-  curKey = itemKey(it);
   listEl.querySelector('.active')?.classList.remove('active');
   listEl.children[i]?.classList.add('active');
   hidePlaceholder();
   lastClock = null;
   updateClockVisibility();
   const sides = loadSides(it);
+  syncLabel(); // a new recording may reuse the same caption file with a different offset
 
   const youtube = it.type === 'yt';
   video.classList.toggle('hidden', youtube);
@@ -1225,108 +1346,40 @@ async function load(i){
   await sides;
 }
 
+// Share in-flight requests. YouTube signals readiness via a callback, Google
+// via script.onload. Failed attempts release the script and allow a fresh retry.
+function scriptLoader(src, ready, callback){
+  let pending;
+  return () => {
+    if (pending) return pending;
+    if (ready()) return Promise.resolve();
+    pending = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      const timer = setTimeout(() => finish('timeout'), 15000);
+      function finish(error){
+        clearTimeout(timer);
+        script.onerror = script.onload = null;
+        if (callback && window[callback] === onReady) delete window[callback];
+        if (!error && ready()){ resolve(); return; }
+        script.remove();
+        reject(new Error(error || 'library unavailable'));
+      }
+      const onReady = () => finish();
+      if (callback) window[callback] = onReady;
+      else script.onload = onReady;
+      script.onerror = () => finish('load failed');
+      script.src = src;
+      document.head.append(script);
+    }).finally(() => { pending = null; });
+    return pending;
+  };
+}
+const loadYtApi = scriptLoader('https://www.youtube.com/iframe_api', () => !!window.YT?.Player, 'onYouTubeIframeAPIReady');
+const loadGoogleAuth = scriptLoader('https://accounts.google.com/gsi/client', () => !!window.google?.accounts?.oauth2?.initTokenClient);
+
 /* ---------- YouTube (official IFrame Player API) ---------- */
 const ytwrap = $('ytwrap');
-let ytPlayer = null, ytReady = false, ytApiPromise = null, ytPendingId = null;
-
-function parseYouTubeId(text){
-  // tolerate URLs pasted with wrapping quotes/brackets or trailing punctuation
-  text = (text || '').trim().replace(/^[<('"\s]+|[>)'".,;\s]+$/g, '');
-  if (/^[A-Za-z0-9_-]{11}$/.test(text)) return text;   // bare video ID
-  let u;
-  try { u = new URL(text); }
-  catch(e){
-    try { u = new URL('https://' + text); }   // pasted without a scheme, e.g. "youtube.com/watch?v=…"
-    catch(e2){ return null; }
-  }
-  const host = u.hostname.replace(/^(www\.|m\.|music\.)/,'');
-  let id = null;
-  if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
-  else if (host === 'youtube.com' || host === 'youtube-nocookie.com'){
-    id = u.searchParams.get('v');
-    if (!id){
-      const m = u.pathname.match(/^\/(?:embed|shorts|live|v)\/([A-Za-z0-9_-]{11})/);
-      if (m) id = m[1];
-    }
-  }
-  return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
-}
-
-function parseGoogleDriveId(text){
-  let u;
-  try { u = new URL((text || '').trim()); } catch(e){ return null; }
-  const host = u.hostname.replace(/^www\./, '');
-  if (host !== 'drive.google.com' && host !== 'drive.usercontent.google.com') return null;
-  let id = u.searchParams.get('id');
-  if (!id){
-    const m = u.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{10,})(?:\/|$)/);
-    if (m) id = m[1];
-  }
-  return id && /^[A-Za-z0-9_-]{10,}$/.test(id) ? id : null;
-}
-function driveStreamUrl(id){
-  return 'https://drive.usercontent.google.com/download?id=' + encodeURIComponent(id) + '&export=download&confirm=t';
-}
-function remoteBaseName(u){
-  let leaf = u.pathname.split('/').filter(Boolean).pop() || u.hostname;
-  try { leaf = decodeURIComponent(leaf); } catch(e){}
-  const { base } = baseSplit(leaf);
-  return (base || u.hostname).slice(0, 120);
-}
-function parseMediaSource(text){
-  const raw = (text || '').trim();
-  const ytId = parseYouTubeId(raw);
-  if (ytId) return { type: 'yt', id: ytId };
-  const driveId = parseGoogleDriveId(raw);
-  if (driveId) return {
-    type: 'gdrive', id: driveId, mediaUrl: driveStreamUrl(driveId),
-    originalUrl: 'https://drive.google.com/file/d/' + driveId + '/view',
-  };
-  let u;
-  try { u = new URL(raw); } catch(e){ return null; }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
-  // A Drive folder or malformed Drive file link is not a direct media URL.
-  if (u.hostname === 'drive.google.com' || u.hostname === 'drive.usercontent.google.com') return null;
-  return { type: 'remote', url: u.href, name: remoteBaseName(u) };
-}
-function openLinkedItem(source){
-  let item = items.find(it => it.key === source.key);
-  if (item) Object.assign(item, source);
-  else {
-    item = { video: null, vtt: null, meta: null, metaType: null, ...source };
-    items.push(item);
-  }
-  items.sort(compareItems);
-  renderList();
-  load(items.indexOf(item));
-  return item;
-}
-function addParsedSource(source, buffer=false){
-  if (source.type === 'yt') return addYouTube(source.id);
-  if (source.type === 'gdrive') return openLinkedItem({
-    key: 'gdrive||' + source.id, name: source.id, dir: 'google-drive', type: 'gdrive',
-    driveId: source.id, mediaUrl: source.mediaUrl, originalUrl: source.originalUrl, buffer,
-  });
-  const url = new URL(source.url);
-  return openLinkedItem({
-    key: 'remote||' + source.url, name: source.name, dir: url.hostname, type: 'remote',
-    format: baseSplit(url.pathname).ext, mediaUrl: source.url, originalUrl: source.url, buffer,
-  });
-}
-
-function loadYtApi(){
-  if (ytApiPromise) return ytApiPromise;
-  ytApiPromise = new Promise((resolve, reject) => {
-    const fail = why => { ytApiPromise = null; reject(new Error(why)); };   // reset so a retry can work
-    const timer = setTimeout(() => fail('yt api timeout'), 15000);
-    window.onYouTubeIframeAPIReady = () => { clearTimeout(timer); resolve(); };
-    const s = document.createElement('script');
-    s.src = 'https://www.youtube.com/iframe_api';
-    s.onerror = () => { clearTimeout(timer); fail('yt api load failed'); };
-    document.head.appendChild(s);
-  });
-  return ytApiPromise;
-}
+let ytPlayer = null, ytReady = false, ytPendingId = null;
 
 const YT_MSG_FILE = 'YouTube blocks players on pages opened as local files (no referrer — error 153). ' +
   'Use the hosted app at nipunbatra.github.io/framecue/app.html, or serve this file over http ' +
@@ -1351,7 +1404,7 @@ async function playYouTube(id){
   if (location.protocol === 'file:'){ ytError(YT_MSG_FILE); return; }
   try { await loadYtApi(); }
   catch(e){ ytError('Could not load the YouTube player — check your internet connection.'); return; }
-  const cur = items[activeIdx];
+  const cur = currentItem();
   if (!cur || cur.ytId !== id) return;   // user switched away while the API loaded
   if (!ytPlayer){
     try {
@@ -1396,7 +1449,7 @@ function addYouTube(id){
   return openLinkedItem({ key: 'youtube||' + id, name: id, dir: 'youtube', type: 'yt', ytId: id });
 }
 
-const isYt = () => activeIdx >= 0 && items[activeIdx].type === 'yt';
+const isYt = () => currentItem()?.type === 'yt';
 function curTime(){ try { return isYt() ? (ytReady ? ytPlayer.getCurrentTime() : 0) : video.currentTime; } catch(e){ return 0; } }
 function curDur(){ try { return isYt() ? (ytReady ? ytPlayer.getDuration() : 0) : video.duration; } catch(e){ return 0; } }
 
@@ -1411,6 +1464,7 @@ const sourceModal = $('sourceModal'), sourceForm = $('sourceForm'), sourceUrl = 
 const sourceError = $('sourceError'), sourceBuffer = $('sourceBuffer');
 const dialogs = new Map();
 const dialogOpen = dialog => !dialog.classList.contains('hidden');
+const activeDialog = () => [...dialogs.keys()].find(dialogOpen);
 let returnFocus;
 function registerDialog(dialog, cancel, close = () => hideDialog(dialog)){
   dialogs.set(dialog, close);
@@ -1445,7 +1499,7 @@ $('ytAdd').onclick = openSource;
 registerDialog(sourceModal, 'sourceCancel');
 sourceForm.addEventListener('submit', e => {
   e.preventDefault();
-  const source = parseMediaSource(sourceUrl.value);
+  const source = mediaLibrary.parseMediaSource(sourceUrl.value);
   if (!source){
     sourceError.textContent = 'Use a valid YouTube link or ID, Google Drive file link, or http(s) media URL.';
     sourceUrl.focus();
@@ -1531,16 +1585,13 @@ async function openDriveModal(){
   }
   setStatus(driveStatus, 'Loading Google Identity Services…');
   try {
-    googleLibrariesPromise ??= loadExternalScript(
-      'https://accounts.google.com/gsi/client', () => !!window.google?.accounts?.oauth2);
-    await googleLibrariesPromise;
+    await loadGoogleAuth();
     if (!dialogOpen(driveModal) || googleTokenClient) return;
     googleTokenClient = createGoogleClient();
     driveConnect.disabled = false;
     setStatus(driveStatus, 'Ready. Continue to choose a Google Account and one file.', 'ready');
     driveConnect.focus();
   } catch(e){
-    googleLibrariesPromise = null;
     if (dialogOpen(driveModal)){
       setStatus(driveStatus, 'Could not load Google authorization. Check your connection and retry.', 'error');
       driveRetry.classList.remove('hidden'); driveRetry.focus();
@@ -1551,17 +1602,6 @@ $('driveOpen').onclick = () => { setMenuOpen(false); showGoogleDriveBrowser(); }
 driveRetry.onclick = openDriveModal;
 registerDialog(driveModal, 'driveCancel', closeDriveModal);
 
-function loadExternalScript(src, ready){
-  if (ready()) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => fail('timeout'), 15000);
-    const s = document.createElement('script'); s.src = src; s.async = true;
-    function fail(reason){ clearTimeout(timer); s.remove(); reject(new Error(reason)); }
-    s.onload = () => { clearTimeout(timer); ready() ? resolve() : fail('library unavailable'); };
-    s.onerror = () => fail('load failed');
-    document.head.appendChild(s);
-  });
-}
 function createGoogleClient(){
   // A dismissed account picker can finish after the user has started a new one.
   const client = google.accounts.oauth2.initTokenClient({
@@ -1620,7 +1660,7 @@ function driveItemButton(file, crumbs){
   const icon = element('span', 'entry-icon', file.isFolder ? '▰' : file.audio ? '♪' : '▶');
   icon.setAttribute('aria-hidden', 'true');
   const info = element('span');
-  const detail = file.isFolder ? 'Folder' : file.size ? formatBytes(file.size) : file.audio ? 'Audio' : 'Video';
+  const detail = file.isFolder ? 'Folder' : file.size ? mediaLibrary.formatBytes(file.size) : file.audio ? 'Audio' : 'Video';
   info.append(element('span', 'entry-name', file.name), element('span', 'entry-detail', detail));
   const kind = element('span', 'entry-kind');
   if (file.isFolder){
@@ -1639,9 +1679,6 @@ function driveItemButton(file, crumbs){
   button.append(icon, info, kind);
   return button;
 }
-function escapeDriveQueryLiteral(value){
-  return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-}
 async function browseDriveFolder(folderId, crumbs){
   if (!hasGoogleToken()){ closeDriveBrowser(); openDriveModal(); return; }
   driveBrowseController?.abort();
@@ -1657,7 +1694,7 @@ async function browseDriveFolder(folderId, crumbs){
     do {
       if (seenPageTokens.has(pageToken)) throw new Error('Google Drive repeated a page token. Retry this folder.');
       seenPageTokens.add(pageToken);
-      const escapedFolderId = escapeDriveQueryLiteral(folderId);
+      const escapedFolderId = mediaLibrary.escapeDriveQueryLiteral(folderId);
       const params = new URLSearchParams({
         q: `'${escapedFolderId}' in parents and trashed=false`,
         fields: 'nextPageToken,files(id,name,mimeType,size)',
@@ -1679,7 +1716,7 @@ async function browseDriveFolder(folderId, crumbs){
       if (signal.aborted) return;
       for (const f of data.files || []){
         const isFolder = f.mimeType === GOOGLE_FOLDER_MIME;
-        const kind = mediaKind(baseSplit(f.name || '').ext, f.mimeType);
+        const kind = mediaLibrary.mediaKind(mediaLibrary.baseSplit(f.name || '').ext, f.mimeType);
         if (!isFolder && !kind) continue;
         files.push({ id: f.id, name: (f.name || f.id).slice(0, 200), mimeType: f.mimeType,
           size: Number(f.size) || 0, audio: !isFolder && kind === 'audio', isFolder });
@@ -1717,17 +1754,17 @@ registerDialog(driveBrowserModal, 'driveBrowserClose', closeDriveBrowser);
 
 function addAuthenticatedDriveFile(doc){
   if (!doc || !doc.id) return { ok: false, error: 'Google Drive did not return a file.' };
-  const format = baseSplit(doc.name || '').ext;
-  const kind = mediaKind(format, doc.mimeType);
+  const format = mediaLibrary.baseSplit(doc.name || '').ext;
+  const kind = mediaLibrary.mediaKind(format, doc.mimeType);
   if (!kind) return { ok: false, error: 'Choose an audio or video file from Google Drive.' };
   const size = Number(doc.sizeBytes || doc.size) || 0;
   if (size > MAX_BUFFER_BYTES) return { ok: false, error: 'This Drive file is larger than the 1 GB in-memory playback limit.' };
   const filename = (doc.name || doc.id).slice(0, 160);
-  const name = baseSplit(filename).base || doc.id;
+  const name = mediaLibrary.baseSplit(filename).base || doc.id;
   const item = openLinkedItem({
     key: 'gdrive-auth||' + doc.id, name, dir: 'my-drive', type: 'gdrive-auth', driveId: doc.id,
     audio: kind === 'audio', format, mimeType: doc.mimeType, sizeBytes: size, buffer: true,
-    mediaUrl: 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(doc.id) + '?alt=media',
+    mediaUrl: GOOGLE_DRIVE_API + '/files/' + encodeURIComponent(doc.id) + '?alt=media',
     originalUrl: doc.url || ('https://drive.google.com/file/d/' + doc.id + '/view'),
   });
   return { ok: true, item };
@@ -1740,7 +1777,7 @@ function clearGoogleAuthorization(revoke=true){
   if (revoke && token && window.google && google.accounts && google.accounts.oauth2){
     try { google.accounts.oauth2.revoke(token, () => {}); } catch(e){}
   }
-  if (activeIdx >= 0 && items[activeIdx].type === 'gdrive-auth'){
+  if (currentItem()?.type === 'gdrive-auth'){
     resetPlayback();
     setPlaceholder('Google Drive disconnected. Reconnect from the menu to reopen this private file.', 'error');
   }
@@ -1921,9 +1958,9 @@ bindStepper('ui', 0.1, step => {
 video.addEventListener('error', () => {
   if (!video.currentSrc || !video.error || isYt()) return;
   revealExit();
-  clearAudioView();
+  setAudioView();
   setLoadStatus();
-  const it = items[activeIdx];
+  const it = currentItem();
   if (it && it.type === 'gdrive'){
     setPlaceholder(
       'Google Drive did not return playable media. Confirm the file is shared as “Anyone with the link” and that viewers may download it.',
@@ -1945,35 +1982,33 @@ video.addEventListener('error', () => {
     setPlaceholder('Cannot play this file: ' + name + '. ' + advice, 'error');
   }
 });
-video.addEventListener('loadedmetadata', () => {
-  hidePlaceholder();
-  if (!remoteController) setLoadStatus();
-  const it = items[activeIdx];
-  if (!it || isYt()) return;
-  it.failedMpeg = false;
-  const audio = video.videoWidth === 0 && video.videoHeight === 0;
-  if (audio !== !!it.audio){
-    it.audio = audio;
-    renderList();
+function handlePlaybackEvent({type}){
+  const item = currentItem();
+  if (!item || isYt() || remoteController || !video.hasAttribute('src') || video.error) return;
+  if (type === 'loadedmetadata'){
+    item.failedMpeg = false;
+    const audio = !video.videoWidth && !video.videoHeight;
+    if (audio !== !!item.audio){
+      item.audio = audio;
+      refreshActiveTags();
+    }
+    setAudioView(audio ? item.name || 'Audio' : '');
   }
-  $('audioView').classList.toggle('hidden', !audio);
-  $('audioTitle').textContent = audio ? it.name : '';
-});
-for (const event of ['playing','pause','ended','loadedmetadata','waiting']){
-  video.addEventListener(event, () => {
-    if (!isYt()) revealExit();
-    $('audioState').textContent = video.ended ? 'Finished' : video.paused ? 'Paused' :
-      event === 'waiting' ? 'Buffering' : 'Playing';
-  });
+  if (type === 'waiting') setLoadStatus('Playback is buffering…');
+  else if (type === 'stalled') setLoadStatus('The connection stalled. The browser is retrying…', null, 'error');
+  else if (['loadedmetadata', 'canplay', 'playing'].includes(type)){
+    hidePlaceholder();
+    setLoadStatus();
+  }
+  // Network readiness alone does not mean audio has resumed.
+  if (type === 'stalled' || type === 'canplay') return;
+  revealExit();
+  $('audioState').textContent = video.ended ? 'Finished' : video.paused ? 'Paused' :
+    type === 'waiting' ? 'Buffering' : 'Playing';
 }
-video.addEventListener('canplay', () => { hidePlaceholder(); if (!remoteController) setLoadStatus(); });
-video.addEventListener('playing', () => { hidePlaceholder(); setLoadStatus(); });
-video.addEventListener('waiting', () => {
-  if (!remoteController && activeIdx >= 0 && !isYt()) setLoadStatus('Playback is buffering…');
-});
-video.addEventListener('stalled', () => {
-  if (!remoteController && activeIdx >= 0 && !isYt()) setLoadStatus('The connection stalled. The browser is retrying…', null, 'error');
-});
+for (const event of ['loadedmetadata','canplay','playing','pause','ended','waiting','stalled']){
+  video.addEventListener(event, handlePlaybackEvent);
+}
 // One inactivity timer for native media and the embedded player. A hidden
 // button cannot intercept the tap that brings it back.
 const exitButton = $('exitPresent');
@@ -2061,7 +2096,7 @@ function skipBy(seconds){
     if (video.error || video.readyState === 0) return;
     video.currentTime = target;
   }
-  showNotice(fmtTime(target) + ' / ' + fmtTime(duration));
+  showNotice(sidecars.fmtTime(target) + ' / ' + sidecars.fmtTime(duration));
 }
 function togglePlay(){
   if (activeIdx < 0) return;
@@ -2084,9 +2119,9 @@ const shortcuts = {
   '-': 'subMinus', '_': 'subMinus', '+': 'subPlus', '=': 'subPlus',
 };
 document.addEventListener('keydown', e => {
-  for (const [dialog, close] of dialogs){
-    if (!dialogOpen(dialog)) continue;
-    if (e.key === 'Escape') close();
+  const dialog = activeDialog();
+  if (dialog){
+    if (e.key === 'Escape') dialogs.get(dialog)();
     else if (e.key === 'Tab') trapFocus(e, dialog);
     return;
   }
@@ -2143,12 +2178,14 @@ function readEntry(entry, out, path){
   });
 }
 document.addEventListener('drop', async e => {
+  if (activeDialog()) return;
   const dtItems = e.dataTransfer.items;
   if (dtItems && dtItems.length && dtItems[0].webkitGetAsEntry){
     const entries = [...dtItems].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
     if (entries.length){
       const files = [];
       await readEntries(entries, files);
+      if (activeDialog()) return;
       if (files.length){ addFiles(files); return; }
     }
   }
@@ -2156,7 +2193,7 @@ document.addEventListener('drop', async e => {
   // a supported URL dragged onto the page (uri-list can be multi-line with # comments)
   const raw = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text');
   const link = (raw || '').split('\n').find(l => l.trim() && !l.startsWith('#'));
-  const source = parseMediaSource(link);
+  const source = mediaLibrary.parseMediaSource(link);
   if (source) addParsedSource(source, false);
 });
 
@@ -2180,25 +2217,30 @@ function mbAddRow(k='', v=''){
   row.append(grip, ik, iv, del);
   mbRows.appendChild(row);
 }
-mbRows.addEventListener('input', mbUpdate);
+mbModal.addEventListener('input', e => {
+  if (e.target === mbName) importMetadata(null);
+  if (mbRows.contains(e.target)) mbUpdate();
+});
 function mbPairs(){
   return [...mbRows.children].map(row => [
     row.querySelector('.mb-k').value.trim(), row.querySelector('.mb-v').value
   ]).filter(([key]) => key);
 }
 function mbJson(){ return JSON.stringify(Object.fromEntries(mbPairs()), null, 2); }
-function mbUpdate(){ renderFields(mbPreview, mbPairs()); }
+function mbUpdate(){
+  importMetadata(null); // a draft change wins over a slow file import
+  renderFields(mbPreview, mbPairs());
+}
 function mbFill(obj){
   mbRows.replaceChildren();
-  for (const [key, value] of Object.entries(obj)) mbAddRow(key, fieldText(value));
+  for (const [key, value] of Object.entries(obj)) mbAddRow(key, sidecars.fieldText(value));
   if (!mbRows.childElementCount) mbAddRow();
   mbUpdate();
 }
 function openMb(){
-  const fields = currentFields(curMetaText, curMetaType);
+  const fields = sidecars.currentFields(curMetaText, curMetaType);
   mbFill(fields && Object.keys(fields).length ? fields : { Lecture: '', Date: '' });
-  const cur = activeIdx >= 0 ? items[activeIdx] : null;
-  mbName.value = cur ? cur.name : 'metadata';
+  mbName.value = currentItem()?.name || 'metadata';
   showDialog(mbModal);
   mbName.focus();
 }
@@ -2210,18 +2252,23 @@ function mbSafeName(){
 $('metaBuild').onclick = openMb;
 $('mbAdd').onclick = () => { mbAddRow(); mbUpdate(); };
 $('mbLoad').onclick = () => $('mbLoadInput').click();
-$('mbLoadInput').onchange = async e => {
-  const f = e.target.files[0];
+const importMetadata = sidecars.sidecarReader((text, type, file) => {
+  if (!file || !dialogOpen(mbModal)) return;
+  const fields = sidecars.metadataObject(text);
+  if (!fields){ alert('Expected a JSON object of key/value fields.'); return; }
+  mbFill(fields);
+  mbName.value = file.name.replace(/\.json$/i, '');
+}, () => alert('That file is not valid JSON.'));
+$('mbLoadInput').onchange = e => {
+  const file = e.target.files[0];
   e.target.value = '';
-  if (!f) return;
-  let o;
-  try { o = metadataObject(await f.text()); }
-  catch(err){ alert('That file is not valid JSON.'); return; }
-  if (!o){ alert('Expected a JSON object of key/value fields.'); return; }
-  mbFill(o);
-  mbName.value = f.name.replace(/\.json$/i, '');
+  if (file) importMetadata(file);
 };
-registerDialog(mbModal, 'mbClose');
+function closeMetadata(){
+  importMetadata(null); // discard a late import even if the next dialog is already open
+  hideDialog(mbModal);
+}
+registerDialog(mbModal, 'mbClose', closeMetadata);
 mbRows.addEventListener('dragover', e => {
   e.preventDefault();
   if (!mbDragRow) return;
@@ -2231,15 +2278,15 @@ mbRows.addEventListener('dragover', e => {
 });
 
 $('mbApply').onclick = () => {
-  curMetaText = mbJson(); curMetaType = 'json';
-  if (activeIdx >= 0){
-    items[activeIdx].meta = new Blob([curMetaText], { type: 'application/json' });
-    items[activeIdx].metaType = 'json';
-    renderList();
+  const text = mbJson();
+  const meta = new Blob([text], { type: 'application/json' });
+  if (currentItem()){
+    mediaLibrary.attachSidecars(currentItem(), { meta, metaType: 'json' });
+    refreshActiveTags();
   }
-  if (showMeta) renderMeta(curMetaText, curMetaType);
-  else $('metaToggle').click();
-  hideDialog(mbModal);
+  readMetadata(meta, 'json', text);
+  if (!showMeta) $('metaToggle').click();
+  closeMetadata();
 };
 $('mbCopy').onclick = async () => {
   try {
