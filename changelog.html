@@ -46,7 +46,10 @@
     <li>Elapsed time and duration stay on one line. The clock fits its saved position to the player bounds when its text, scale or available space changes.</li>
     <li>Link, Drive and metadata dialogs share keyboard navigation and focus handling. Reopening a linked recording preserves attached subtitles, metadata and timing adjustments.</li>
     <li>Switching sources and disconnecting Drive cancel pending downloads and release local media URLs. Late progress events cannot replace the current status. Only public sources can fall back to streaming.</li>
-    <li>Added regression tests for idle controls, timer placement, dialog focus, cancelled downloads and the separation of private and public requests.</li>
+    <li>Keyboard shortcuts and menu buttons use the same actions and size limits. Cancelling a touch drag releases its listeners and preserves the last position.</li>
+    <li>Metadata preview and playback share a text renderer. JSON export preserves keys that match JavaScript property names and uses the same download helper as the standalone app.</li>
+    <li>Drive sign-in and retry share one setup path. Closing a picker invalidates its callbacks, and a late folder response cannot clear a newer session.</li>
+    <li>Added regression tests for idle controls, timer placement, dialog focus, cancelled requests, keyboard controls, metadata export and the separation of private and public requests.</li>
   </ul></div>
 </section>
 <section id="v2026.12.17">

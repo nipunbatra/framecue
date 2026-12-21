@@ -746,7 +746,7 @@ const GOOGLE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 const GOOGLE_OAUTH_CLIENT_ID = '754571415429-dve19qtjfntr104sk8a70tb4rt79mgsc.apps.googleusercontent.com';
 // Remove configuration saved by older builds, including retired Picker API keys.
 try { RETIRED_GOOGLE_CONFIG_KEYS.forEach(key => localStorage.removeItem(key)); } catch(_e){}
-let googleLibrariesPromise = null, googleTokenClient = null, googleAuthReady = false;
+let googleLibrariesPromise = null, googleTokenClient = null;
 let googleAccessToken = null, googleTokenExpiresAt = 0;
 let googleAuthPending = false;
 
@@ -756,20 +756,23 @@ const compareItems = (a, b) => (a.dir + a.name).localeCompare(b.dir + b.name);
 
 function hasGoogleToken(){ return !!googleAccessToken && Date.now() < googleTokenExpiresAt; }
 
+// Keep file names, captions and metadata as text, even if they contain markup.
+function element(tag, className='', text=''){
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  el.textContent = text;
+  if (tag === 'button') el.type = 'button';
+  return el;
+}
 function setPlaceholder(message, kind='', link=null){
-  placeholder.replaceChildren();
-  placeholder.className = 'placeholder' + (kind ? ' ' + kind : '');
-  const panel = document.createElement('div');
-  panel.className = 'placeholder-panel';
-  panel.appendChild(document.createTextNode(message));
+  const panel = element('div', 'placeholder-panel', message);
   if (link){
-    panel.appendChild(document.createElement('br'));
-    const a = document.createElement('a');
-    a.href = link.href; a.textContent = link.label; a.target = '_blank'; a.rel = 'noopener noreferrer';
-    panel.appendChild(a);
+    const a = element('a', '', link.label);
+    a.href = link.href; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    panel.append(document.createElement('br'), a);
   }
-  placeholder.appendChild(panel);
-  placeholder.classList.remove('hidden');
+  placeholder.className = 'placeholder' + (kind ? ' ' + kind : '');
+  placeholder.replaceChildren(panel);
 }
 function hidePlaceholder(){ placeholder.classList.add('hidden'); placeholder.classList.remove('error'); }
 function setLoadStatus(message='', progress=null, kind=''){
@@ -892,26 +895,11 @@ function renderList(){
   const multiDir = new Set(items.map(it => it.dir)).size > 1;
   const rows = document.createDocumentFragment();
   items.forEach((it, i) => {
-    const div = document.createElement('div');
-    div.className = 'item' + (i===activeIdx ? ' active' : '');
-    const name = document.createElement('div');
-    name.className = 'name';
-    name.textContent = it.name;
-    div.appendChild(name);
-    if (multiDir && it.dir){
-      const dir = document.createElement('div');
-      dir.className = 'dir';
-      dir.textContent = it.dir;
-      div.appendChild(dir);
-    }
-    const tags = document.createElement('div');
-    tags.className = 'tags';
-    const addTag = (cls, text, on=true) => {
-      const tag = document.createElement('span');
-      tag.className = 'tag ' + cls + (on ? ' on' : '');
-      tag.textContent = text;
-      tags.appendChild(tag);
-    };
+    const div = element('div', i === activeIdx ? 'item active' : 'item');
+    div.append(element('div', 'name', it.name));
+    if (multiDir && it.dir) div.append(element('div', 'dir', it.dir));
+    const tags = element('div', 'tags');
+    const addTag = (cls, text, on=true) => tags.append(element('span', 'tag ' + cls + (on ? ' on' : ''), text));
     if (it.type === 'yt') addTag('yt', '▶ youtube');
     if (it.type === 'gdrive') addTag('drive', 'drive');
     if (it.type === 'gdrive-auth') addTag('drive', 'my drive');
@@ -920,7 +908,7 @@ function renderList(){
       const format = it.video ? baseSplit(it.video.name).ext : it.format;
       addTag('audio', '♪ ' + (format || 'audio'));
     }
-    if ((it.type === 'gdrive' || it.type === 'gdrive-auth' || it.type === 'remote') && it.buffer) addTag('buffer', 'full buffer');
+    if (it.buffer) addTag('buffer', 'full buffer');
     addTag('sub', it.vtt ? 'subtitles' : 'no subs', !!it.vtt);
     addTag('meta', it.meta ? ('meta·' + it.metaType) : 'no meta', !!it.meta);
     div.appendChild(tags);
@@ -965,9 +953,7 @@ function renderSubs(txt){
   if (!txt) return;
   txt.split('\n').forEach((line, i) => {
     if (i) subsEl.appendChild(document.createElement('br'));
-    const span = document.createElement('span');
-    span.textContent = line;
-    subsEl.appendChild(span);
+    subsEl.append(element('span', '', line));
   });
 }
 let cueEnds = [];
@@ -1036,26 +1022,28 @@ function tick(){
 requestAnimationFrame(tick);
 
 /* ---------- metadata rendering ---------- */
+function metadataObject(text){
+  const obj = JSON.parse(text.replace(/^\uFEFF/, ''));
+  return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
+}
+function currentFields(text, type){
+  if (type !== 'json' || !text) return null;
+  try { return metadataObject(text); } catch { return null; } // show malformed files as text
+}
+const fieldText = value => typeof value === 'object' ? JSON.stringify(value) : String(value);
+function renderFields(target, fields){
+  target.replaceChildren();
+  for (const [key, value] of fields){
+    const row = element('div');
+    row.append(element('span', 'k', key + ':'), ' ' + fieldText(value));
+    target.append(row);
+  }
+}
 function renderMeta(text, type){
   if (!showMeta || !text){ metaEl.replaceChildren(); return; }
-  if (type === 'json'){
-    try {
-      const obj = JSON.parse(text.replace(/^\uFEFF/, ''));   // tolerate a UTF-8 BOM
-      if (obj && typeof obj === 'object' && !Array.isArray(obj)){
-        metaEl.replaceChildren();
-        for (const [k,v] of Object.entries(obj)){
-          const div = document.createElement('div');
-          const sp = document.createElement('span'); sp.className = 'k'; sp.textContent = k + ':';
-          div.appendChild(sp);
-          div.appendChild(document.createTextNode(' ' + (typeof v === 'object' ? JSON.stringify(v) : v)));
-          metaEl.appendChild(div);
-        }
-        return;
-      }
-      // valid JSON but not a key/value object (string, number, array…) — show as-is
-    } catch(e){ /* fall through to raw */ }
-  }
-  metaEl.textContent = text;
+  const obj = currentFields(text, type);
+  if (obj) renderFields(metaEl, Object.entries(obj));
+  else metaEl.textContent = text;
 }
 
 /* ---------- load a video ---------- */
@@ -1424,7 +1412,7 @@ const sourceError = $('sourceError'), sourceBuffer = $('sourceBuffer');
 const dialogs = new Map();
 const dialogOpen = dialog => !dialog.classList.contains('hidden');
 let returnFocus;
-function registerDialog(dialog, cancel, close){
+function registerDialog(dialog, cancel, close = () => hideDialog(dialog)){
   dialogs.set(dialog, close);
   $(cancel).onclick = close;
   dialog.addEventListener('click', e => { if (e.target === dialog) close(); });
@@ -1443,9 +1431,6 @@ function openSource(){
   sourceUrl.value = ''; sourceBuffer.checked = false; sourceError.textContent = '';
   showDialog(sourceModal); sourceUrl.focus();
 }
-function closeSource(){
-  hideDialog(sourceModal);
-}
 function trapFocus(e, dialog){
   const controls = [...dialog.querySelectorAll('button, input, a[href]')]
     .filter(el => !el.disabled && el.offsetParent !== null && el.tabIndex >= 0);
@@ -1457,7 +1442,7 @@ function trapFocus(e, dialog){
   }
 }
 $('ytAdd').onclick = openSource;
-registerDialog(sourceModal, 'sourceCancel', closeSource);
+registerDialog(sourceModal, 'sourceCancel');
 sourceForm.addEventListener('submit', e => {
   e.preventDefault();
   const source = parseMediaSource(sourceUrl.value);
@@ -1467,7 +1452,7 @@ sourceForm.addEventListener('submit', e => {
     return;
   }
   addParsedSource(source, source.type !== 'yt' && sourceBuffer.checked);
-  closeSource();
+  hideDialog(sourceModal);
 });
 
 function setLibraryOpen(on){
@@ -1522,48 +1507,48 @@ $('menuMetaBuild').onclick = () => { setMenuOpen(false); $('metaBuild').click();
 $('menuPresent').onclick = () => { setMenuOpen(false); $('presentBtn').click(); };
 
 function updateDriveMenu(){
-  const status = $('driveMenuStatus');
-  if (hasGoogleToken()){
-    status.textContent = 'Google Drive connected for this tab.'; status.className = 'menu-status connected';
-  } else {
-    status.textContent = 'Connect Google Drive to choose a private file.'; status.className = 'menu-status';
-  }
-  $('driveDisconnect').classList.toggle('hidden', !hasGoogleToken());
+  const status = $('driveMenuStatus'), connected = hasGoogleToken();
+  status.textContent = connected ? 'Google Drive connected for this tab.' : 'Connect Google Drive to choose a private file.';
+  status.classList.toggle('connected', connected);
+  $('driveDisconnect').classList.toggle('hidden', !connected);
 }
-function setDriveStatus(message, kind=''){
-  driveStatus.textContent = message;
-  driveStatus.className = kind;
+function setStatus(target, message, kind=''){
+  target.textContent = message;
+  target.className = kind;
 }
 function closeDriveModal(){
+  googleAuthPending = false;
+  googleTokenClient = null;
   hideDialog(driveModal);
 }
 async function openDriveModal(){
-  setMenuOpen(false);
   driveConnect.disabled = true;
   driveRetry.classList.add('hidden');
-  showDialog(driveModal);
+  if (!dialogOpen(driveModal)) showDialog(driveModal);
   if (location.protocol === 'file:'){
-    setDriveStatus('Google Drive sign-in needs the hosted app or http://localhost:5173. Local videos still work here.', 'error');
+    setStatus(driveStatus, 'Google Drive sign-in needs the hosted app or http://localhost:5173. Local videos still work here.', 'error');
     $('driveCancel').focus(); return;
   }
-  setDriveStatus('Loading Google Identity Services…');
+  setStatus(driveStatus, 'Loading Google Identity Services…');
   try {
-    await prepareGoogleLibraries();
-    if (!dialogOpen(driveModal)) return;
+    googleLibrariesPromise ??= loadExternalScript(
+      'https://accounts.google.com/gsi/client', () => !!window.google?.accounts?.oauth2);
+    await googleLibrariesPromise;
+    if (!dialogOpen(driveModal) || googleTokenClient) return;
+    googleTokenClient = createGoogleClient();
     driveConnect.disabled = false;
-    setDriveStatus(hasGoogleToken() ? 'Drive is connected. Continue to choose a recording.' : 'Ready. Continue to choose a Google Account and one file.', 'ready');
+    setStatus(driveStatus, 'Ready. Continue to choose a Google Account and one file.', 'ready');
     driveConnect.focus();
   } catch(e){
+    googleLibrariesPromise = null;
     if (dialogOpen(driveModal)){
-      setDriveStatus('Could not load Google authorization. Check your connection and retry.', 'error');
+      setStatus(driveStatus, 'Could not load Google authorization. Check your connection and retry.', 'error');
       driveRetry.classList.remove('hidden'); driveRetry.focus();
     }
   }
 }
-$('driveOpen').onclick = () => {
-  if (hasGoogleToken() && googleAuthReady){ setMenuOpen(false); showGoogleDriveBrowser(); }
-  else openDriveModal();
-};
+$('driveOpen').onclick = () => { setMenuOpen(false); showGoogleDriveBrowser(); };
+driveRetry.onclick = openDriveModal;
 registerDialog(driveModal, 'driveCancel', closeDriveModal);
 
 function loadExternalScript(src, ready){
@@ -1577,104 +1562,67 @@ function loadExternalScript(src, ready){
     document.head.appendChild(s);
   });
 }
-async function prepareGoogleLibraries(){
-  if (!googleLibrariesPromise){
-    googleLibrariesPromise = loadExternalScript(
-      'https://accounts.google.com/gsi/client',
-      () => !!(window.google && google.accounts && google.accounts.oauth2),
-    ).then(() => { googleAuthReady = true; })
-      .catch(e => { googleLibrariesPromise = null; googleAuthReady = false; throw e; });
-  }
-  await googleLibrariesPromise;
-  googleTokenClient = google.accounts.oauth2.initTokenClient({
+function createGoogleClient(){
+  // A dismissed account picker can finish after the user has started a new one.
+  const client = google.accounts.oauth2.initTokenClient({
     client_id: GOOGLE_OAUTH_CLIENT_ID,
     scope: GOOGLE_DRIVE_SCOPE,
-    callback: handleGoogleToken,
-    error_callback: e => {
-      googleAuthPending = false;
-      driveConnect.disabled = false;
-      setDriveStatus(e && e.type === 'popup_closed' ? 'Google account selection was closed.' : 'Google authorization could not start.', 'error');
-    },
+    callback: response => { if (client === googleTokenClient) handleGoogleToken(response); },
+    error_callback: error => { if (client === googleTokenClient) handleGoogleError(error); },
   });
+  return client;
 }
-driveRetry.onclick = async () => {
-  googleTokenClient = null;
-  driveConnect.disabled = true;
-  driveRetry.classList.add('hidden');
-  setDriveStatus('Retrying Google authorization…');
-  try {
-    await prepareGoogleLibraries();
-    if (!dialogOpen(driveModal)) return;
-    driveConnect.disabled = false; setDriveStatus('Ready. Continue to choose a Google Account and one file.', 'ready');
-    driveConnect.focus(); updateDriveMenu();
-  } catch(e){
-    setDriveStatus('Could not load Google authorization. Check your connection and retry.', 'error');
-    driveRetry.classList.remove('hidden'); driveRetry.focus();
-  }
-};
-$('driveConnect').onclick = () => {
-  if (hasGoogleToken()){ closeDriveModal(); showGoogleDriveBrowser(); return; }
-  if (!googleTokenClient){ setDriveStatus('Google authorization is not ready. Retry the connection.', 'error'); driveRetry.classList.remove('hidden'); return; }
-  if (googleAuthPending) return;
-  googleAuthPending = true;
-  driveConnect.disabled = true;
-  setDriveStatus('Waiting for Google Account selection…');
+function handleGoogleError(error){
+  googleAuthPending = driveConnect.disabled = false;
+  setStatus(driveStatus, error?.type === 'popup_closed' ? 'Google account selection was closed.' : 'Google authorization could not start.', 'error');
+}
+driveConnect.onclick = () => {
+  if (!googleTokenClient || googleAuthPending) return;
+  googleAuthPending = driveConnect.disabled = true;
+  setStatus(driveStatus, 'Waiting for Google Account selection…');
   try { googleTokenClient.requestAccessToken({ prompt: 'select_account' }); }
-  catch(e){
-    googleAuthPending = false; driveConnect.disabled = false;
-    setDriveStatus('Google authorization could not start.', 'error');
-  }
+  catch(e){ handleGoogleError(e); }
 };
 function handleGoogleToken(response){
   if (!googleAuthPending) return;
   googleAuthPending = false;
   driveConnect.disabled = false;
   if (!response || response.error || !response.access_token){
-    setDriveStatus('Google did not grant Drive access.', 'error'); return;
+    setStatus(driveStatus, 'Google did not grant Drive access.', 'error'); return;
   }
   if (google.accounts.oauth2.hasGrantedAllScopes && !google.accounts.oauth2.hasGrantedAllScopes(response, GOOGLE_DRIVE_SCOPE)){
-    setDriveStatus('The read-only Drive permission was not granted.', 'error'); return;
+    setStatus(driveStatus, 'The read-only Drive permission was not granted.', 'error'); return;
   }
   googleAccessToken = response.access_token;
   googleTokenExpiresAt = Date.now() + Math.max(60, Number(response.expires_in) || 3600) * 1000 - 60000;
   updateDriveMenu(); closeDriveModal(); showGoogleDriveBrowser();
 }
 
-let driveBrowseGeneration = 0, driveBrowseController = null;
-
+let driveBrowseController = null;
 function closeDriveBrowser(){
-  ++driveBrowseGeneration;
-  if (driveBrowseController){ driveBrowseController.abort(); driveBrowseController = null; }
+  driveBrowseController?.abort();
+  driveBrowseController = null;
   hideDialog(driveBrowserModal);
   driveBrowserList.setAttribute('aria-busy', 'false');
-}
-function setDriveBrowserStatus(message, kind=''){
-  driveBrowserStatus.textContent = message;
-  driveBrowserStatus.className = kind;
 }
 function renderDriveBreadcrumbs(crumbs){
   driveBreadcrumbs.replaceChildren();
   crumbs.forEach((crumb, i) => {
-    if (i){ const sep = document.createElement('span'); sep.textContent = '›'; driveBreadcrumbs.appendChild(sep); }
-    const button = document.createElement('button');
-    button.type = 'button'; button.textContent = crumb.name;
+    if (i) driveBreadcrumbs.append(element('span', '', '›'));
+    const button = element('button', '', crumb.name);
     if (i === crumbs.length - 1) button.setAttribute('aria-current', 'page');
     else button.onclick = () => browseDriveFolder(crumb.id, crumbs.slice(0, i + 1));
     driveBreadcrumbs.appendChild(button);
   });
 }
 function driveItemButton(file, crumbs){
-  const button = document.createElement('button');
-  button.type = 'button'; button.className = 'drive-entry';
-  const icon = document.createElement('span'); icon.className = 'entry-icon';
-  const audio = mediaKind(baseSplit(file.name).ext, file.mimeType) === 'audio';
-  icon.textContent = file.isFolder ? '▰' : audio ? '♪' : '▶'; icon.setAttribute('aria-hidden', 'true');
-  const info = document.createElement('span');
-  const name = document.createElement('span'); name.className = 'entry-name'; name.textContent = file.name;
-  const detail = document.createElement('span'); detail.className = 'entry-detail';
-  detail.textContent = file.isFolder ? 'Folder' : (file.size ? formatBytes(file.size) : audio ? 'Audio' : 'Video');
-  info.append(name, detail);
-  const kind = document.createElement('span'); kind.className = 'entry-kind';
+  const button = element('button', 'drive-entry');
+  const icon = element('span', 'entry-icon', file.isFolder ? '▰' : file.audio ? '♪' : '▶');
+  icon.setAttribute('aria-hidden', 'true');
+  const info = element('span');
+  const detail = file.isFolder ? 'Folder' : file.size ? formatBytes(file.size) : file.audio ? 'Audio' : 'Video';
+  info.append(element('span', 'entry-name', file.name), element('span', 'entry-detail', detail));
+  const kind = element('span', 'entry-kind');
   if (file.isFolder){
     kind.textContent = 'Open ›';
     button.onclick = () => browseDriveFolder(file.id, [...crumbs, { id: file.id, name: file.name }]);
@@ -1685,7 +1633,7 @@ function driveItemButton(file, crumbs){
     kind.textContent = 'Choose';
     button.onclick = () => {
       const result = addAuthenticatedDriveFile(file);
-      if (result.ok) closeDriveBrowser(); else setDriveBrowserStatus(result.error, 'error');
+      if (result.ok) closeDriveBrowser(); else setStatus(driveBrowserStatus, result.error, 'error');
     };
   }
   button.append(icon, info, kind);
@@ -1696,13 +1644,12 @@ function escapeDriveQueryLiteral(value){
 }
 async function browseDriveFolder(folderId, crumbs){
   if (!hasGoogleToken()){ closeDriveBrowser(); openDriveModal(); return; }
-  const generation = ++driveBrowseGeneration;
-  if (driveBrowseController) driveBrowseController.abort();
-  const controller = new AbortController();
-  driveBrowseController = controller;
+  driveBrowseController?.abort();
+  driveBrowseController = new AbortController();
+  const { signal } = driveBrowseController;
   renderDriveBreadcrumbs(crumbs);
   driveBrowserList.replaceChildren(); driveBrowserList.setAttribute('aria-busy', 'true');
-  setDriveBrowserStatus('Loading this folder…');
+  setStatus(driveBrowserStatus, 'Loading this folder…');
   try {
     const files = [];
     let pageToken = '';
@@ -1713,14 +1660,15 @@ async function browseDriveFolder(folderId, crumbs){
       const escapedFolderId = escapeDriveQueryLiteral(folderId);
       const params = new URLSearchParams({
         q: `'${escapedFolderId}' in parents and trashed=false`,
-        fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime)',
+        fields: 'nextPageToken,files(id,name,mimeType,size)',
         orderBy: 'folder,name', pageSize: '1000', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true',
       });
       if (pageToken) params.set('pageToken', pageToken);
       const response = await fetch(GOOGLE_DRIVE_API + '/files?' + params, {
         headers: { Authorization: 'Bearer ' + googleAccessToken },
-        signal: controller.signal,
+        signal,
       });
+      if (signal.aborted) return;
       if (response.status === 401 || response.status === 403){
         googleAccessToken = null; googleTokenExpiresAt = 0; updateDriveMenu(); closeDriveBrowser();
         setLoadStatus('Google Drive access expired or was denied. Open the menu and reconnect.', null, 'error');
@@ -1728,40 +1676,39 @@ async function browseDriveFolder(folderId, crumbs){
       }
       if (!response.ok) throw new Error('Google Drive returned HTTP ' + response.status);
       const data = await response.json();
+      if (signal.aborted) return;
       for (const f of data.files || []){
         const isFolder = f.mimeType === GOOGLE_FOLDER_MIME;
-        if (!isFolder && !mediaKind(baseSplit(f.name || '').ext, f.mimeType)) continue;
+        const kind = mediaKind(baseSplit(f.name || '').ext, f.mimeType);
+        if (!isFolder && !kind) continue;
         files.push({ id: f.id, name: (f.name || f.id).slice(0, 200), mimeType: f.mimeType,
-          size: Number(f.size) || 0, sizeBytes: Number(f.size) || 0, modifiedTime: f.modifiedTime || '', isFolder });
+          size: Number(f.size) || 0, audio: !isFolder && kind === 'audio', isFolder });
       }
       pageToken = data.nextPageToken || '';
       if (files.length > 10000) throw new Error('This folder has too many entries to display safely.');
     } while (pageToken);
-    if (generation !== driveBrowseGeneration) return;
     files.sort((a,b) => Number(b.isFolder) - Number(a.isFolder) || a.name.localeCompare(b.name));
     if (!files.length){
-      const empty = document.createElement('div'); empty.className = 'drive-browser-empty';
-      empty.textContent = 'No folders or media files in this folder.'; driveBrowserList.appendChild(empty);
+      driveBrowserList.append(element('div', 'drive-browser-empty', 'No folders or media files in this folder.'));
     } else files.forEach(file => driveBrowserList.appendChild(driveItemButton(file, crumbs)));
     const folders = files.filter(f => f.isFolder).length;
-    const audio = files.filter(f => !f.isFolder && mediaKind(baseSplit(f.name).ext, f.mimeType) === 'audio').length;
+    const audio = files.filter(f => f.audio).length;
     const videos = files.length - folders - audio;
-    setDriveBrowserStatus(`${folders} folder${folders === 1 ? '' : 's'} · ${videos} video${videos === 1 ? '' : 's'}` + (audio ? ` · ${audio} audio` : ''));
+    setStatus(driveBrowserStatus, `${folders} folder${folders === 1 ? '' : 's'} · ${videos} video${videos === 1 ? '' : 's'}` + (audio ? ` · ${audio} audio` : ''));
   } catch(e){
-    if (e.name === 'AbortError') return;
-    if (generation !== driveBrowseGeneration) return;
-    setDriveBrowserStatus('Could not list this folder: ' + e.message, 'error');
-    const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = 'Retry';
+    if (e.name === 'AbortError' || signal.aborted) return;
+    setStatus(driveBrowserStatus, 'Could not list this folder: ' + e.message, 'error');
+    const retry = element('button', '', 'Retry');
     retry.onclick = () => browseDriveFolder(folderId, crumbs); driveBrowserList.appendChild(retry);
   } finally {
-    if (generation === driveBrowseGeneration){
+    if (!signal.aborted){
       driveBrowserList.setAttribute('aria-busy', 'false');
-      if (driveBrowseController === controller) driveBrowseController = null;
+      driveBrowseController = null;
     }
   }
 }
 function showGoogleDriveBrowser(){
-  if (!hasGoogleToken() || !googleAuthReady){ openDriveModal(); return; }
+  if (!hasGoogleToken()){ openDriveModal(); return; }
   showDialog(driveBrowserModal);
   browseDriveFolder('root', [{ id: 'root', name: 'My Drive' }]);
   $('driveBrowserClose').focus();
@@ -1802,6 +1749,13 @@ function clearGoogleAuthorization(revoke=true){
 $('driveDisconnect').onclick = () => { setMenuOpen(false); clearGoogleAuthorization(true); };
 updateDriveMenu();
 
+function downloadFile(name, text, type){
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 async function downloadRawHtml(){
   setMenuOpen(false); setLoadStatus('Preparing the raw single-file app…');
   const urls = [];
@@ -1818,10 +1772,7 @@ async function downloadRawHtml(){
     } catch(e){ lastError = e; }
   }
   if (html === null){ setLoadStatus('Could not download the raw HTML: ' + (lastError ? lastError.message : 'unknown error'), null, 'error'); return; }
-  const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-  const a = document.createElement('a'); a.href = url; a.download = 'framecue.html';
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadFile('framecue.html', html, 'text/html;charset=utf-8');
   setLoadStatus('Raw HTML downloaded.', 100); setTimeout(() => setLoadStatus(), 1400);
 }
 $('downloadHtml').onclick = downloadRawHtml;
@@ -1839,17 +1790,16 @@ const SUB_BG = [
 ];
 let subBgIdx = 0;
 function applySubBg(){
-  const stage = document.querySelector('.stage');
-  SUB_BG.forEach(s => { if (s.cls) stage.classList.remove(s.cls); });
+  SUB_BG.forEach(s => { if (s.cls) stageDiv.classList.remove(s.cls); });
   const s = SUB_BG[subBgIdx] || SUB_BG[0];
-  if (s.cls) stage.classList.add(s.cls);
+  if (s.cls) stageDiv.classList.add(s.cls);
   setLbl('subBg', 'BG: ' + s.label);
 }
 
 /* ---------- overlay scale & drag positions ---------- */
 let uiScale = 1, adaptiveScale = true, stageScale = 1;
 let overlayPos = { meta: null, clock: null, subs: null };
-let movingOn = false;
+const overlays = { meta: metaEl, clock: clockEl, subs: subsEl };
 function applyScale(){
   const r = stageDiv.getBoundingClientRect();
   const fit = r.width > 0 && r.height > 0 ? Math.min(r.width / 960, r.height / 540) : 1;
@@ -1872,10 +1822,16 @@ function applyPos(el, key){
     ? `translate(min(0px, ${100 - p.l}cqw - 100%), min(0px, ${100 - p.t}cqh - 100%))`
     : 'none';
 }
-function applyAllPos(){ applyPos(metaEl, 'meta'); applyPos(clockEl, 'clock'); applyPos(subsEl, 'subs'); }
+function applyAllPos(){
+  for (const [key, el] of Object.entries(overlays)) applyPos(el, key);
+}
 
 /* ---------- persistent settings (localStorage) ---------- */
 const SETTINGS_KEY = 'vso-settings-v1';
+const fontSizes = {
+  sub: { step: 4, min: 14, max: 120 },
+  meta: { step: 2, min: 12, max: 80 },
+};
 function cssPx(v){ return parseInt(getComputedStyle(document.documentElement).getPropertyValue(v)) || null; }
 function saveSettings(){
   try {
@@ -1896,9 +1852,10 @@ function loadSettings(){
   if (typeof s.showMeta  === 'boolean') showMeta  = s.showMeta;
   if (typeof s.showSubs  === 'boolean') showSubs  = s.showSubs;
   if (typeof s.showClock === 'boolean') showClock = s.showClock;
-  const ss = num(s.subSize, 14, 120), ms = num(s.metaSize, 12, 80);
-  if (ss) document.documentElement.style.setProperty('--sub-size', ss + 'px');
-  if (ms) document.documentElement.style.setProperty('--meta-size', ms + 'px');
+  for (const [id, { min, max }] of Object.entries(fontSizes)){
+    const size = num(s[id + 'Size'], min, max);
+    if (size) document.documentElement.style.setProperty('--' + id + '-size', size + 'px');
+  }
   if (s.subTop) subsEl.classList.add('top');
   if (typeof s.subBg === 'number' && SUB_BG[s.subBg]) subBgIdx = s.subBg;
   const us = num(s.uiScale, 0.5, 2.5);
@@ -1910,36 +1867,57 @@ function loadSettings(){
     return (l !== null && t !== null) ? { l, t } : null;
   };
   overlayPos = { meta: pos('meta'), clock: pos('clock'), subs: pos('subs') };
-  setLbl('metaToggle', 'Metadata: ' + (showMeta ? 'on' : 'off'));
-  setLbl('subToggle',  'Subs: ' + (showSubs ? 'on' : 'off'));
-  setLbl('clockToggle','Time: ' + (showClock ? 'on' : 'off'));
-  setLbl('subPos',     'Subs: ' + (subsEl.classList.contains('top') ? 'top' : 'bottom'));
-  setLbl('fitToggle',  'Auto size: ' + (adaptiveScale ? 'on' : 'off'));
-  applySubBg(); applyScale(); applyAllPos();
+  setLbl('subPos', 'Subs: ' + (subsEl.classList.contains('top') ? 'top' : 'bottom'));
+  applySubBg(); applyAllPos();
 }
 loadSettings();
 applyScale();
 if ('ResizeObserver' in window) new ResizeObserver(applyScale).observe(stageDiv);
 
-$('metaToggle').onclick = () => {
-  showMeta = !showMeta;
-  setLbl('metaToggle', 'Metadata: ' + (showMeta?'on':'off'));
+function bindToggle(id, label, read, apply){
+  const refresh = () => setLbl(id, label + (read() ? ': on' : ': off'));
+  refresh();
+  $(id).onclick = () => {
+    apply(!read());
+    refresh();
+    saveSettings();
+  };
+}
+bindToggle('metaToggle', 'Metadata', () => showMeta, on => {
+  showMeta = on;
   renderMeta(curMetaText, curMetaType);
-  saveSettings();
-};
-$('subToggle').onclick = () => {
-  showSubs = !showSubs;
-  setLbl('subToggle', 'Subs: ' + (showSubs?'on':'off'));
-  if (!showSubs){ renderSubs(''); lastCueText=null; }
-  saveSettings();
-};
-$('clockToggle').onclick = () => {
-  showClock = !showClock;
-  setLbl('clockToggle', 'Time: ' + (showClock?'on':'off'));
+});
+bindToggle('subToggle', 'Subs', () => showSubs, on => {
+  showSubs = on;
+  if (!on){ renderSubs(''); lastCueText = null; }
+});
+bindToggle('clockToggle', 'Time', () => showClock, on => {
+  showClock = on;
   updateClockVisibility();
-  saveSettings();
-};
+});
+bindToggle('fitToggle', 'Auto size', () => adaptiveScale, on => {
+  adaptiveScale = on;
+  applyScale();
+});
 
+function bindStepper(id, step, adjust){
+  $(id + 'Plus').onclick = () => adjust(step);
+  $(id + 'Minus').onclick = () => adjust(-step);
+}
+for (const [id, { step, min, max }] of Object.entries(fontSizes)){
+  const name = '--' + id + '-size';
+  bindStepper(id, step, delta => {
+    const size = Math.min(max, Math.max(min, cssPx(name) + delta));
+    document.documentElement.style.setProperty(name, size + 'px');
+    saveSettings();
+  });
+}
+bindStepper('ui', 0.1, step => {
+  uiScale = Math.max(0.5, Math.min(2.5, Math.round((uiScale + step) * 10) / 10));
+  applyScale(); saveSettings();
+});
+
+/* ---------- native playback events ---------- */
 video.addEventListener('error', () => {
   if (!video.currentSrc || !video.error || isYt()) return;
   revealExit();
@@ -1996,17 +1974,6 @@ video.addEventListener('waiting', () => {
 video.addEventListener('stalled', () => {
   if (!remoteController && activeIdx >= 0 && !isYt()) setLoadStatus('The connection stalled. The browser is retrying…', null, 'error');
 });
-function setSize(varName, d, min, max){
-  const cur = parseInt(getComputedStyle(document.documentElement).getPropertyValue(varName)) || min;
-  document.documentElement.style.setProperty(varName, Math.min(max, Math.max(min, cur + d)) + 'px');
-  saveSettings();
-}
-const setSubSize  = d => setSize('--sub-size', d, 14, 120);
-const setMetaSize = d => setSize('--meta-size', d, 12, 80);
-$('subPlus').onclick  = () => setSubSize(4);
-$('subMinus').onclick = () => setSubSize(-4);
-$('metaPlus').onclick  = () => setMetaSize(2);
-$('metaMinus').onclick = () => setMetaSize(-2);
 // One inactivity timer for native media and the embedded player. A hidden
 // button cannot intercept the tap that brings it back.
 const exitButton = $('exitPresent');
@@ -2044,50 +2011,45 @@ $('subBg').onclick = () => {
   applySubBg();
   saveSettings();
 };
-$('uiPlus').onclick  = () => { uiScale = Math.min(2.5, Math.round((uiScale + 0.1) * 10) / 10); applyScale(); saveSettings(); };
-$('uiMinus').onclick = () => { uiScale = Math.max(0.5, Math.round((uiScale - 0.1) * 10) / 10); applyScale(); saveSettings(); };
-$('fitToggle').onclick = () => {
-  adaptiveScale = !adaptiveScale;
-  setLbl('fitToggle', 'Auto size: ' + (adaptiveScale ? 'on' : 'off'));
-  applyScale(); saveSettings();
-};
 
 /* ---------- move / drag overlays ---------- */
-function setMoving(on){
-  movingOn = on;
-  stageDiv.classList.toggle('moving', on);
-  setLbl('moveToggle', 'Move: ' + (on ? 'on' : 'off'));
-}
-$('moveToggle').onclick = () => setMoving(!movingOn);
-[['meta', metaEl], ['clock', clockEl], ['subs', subsEl]].forEach(([key, el]) => {
+$('moveToggle').onclick = () => {
+  const moving = stageDiv.classList.toggle('moving');
+  setLbl('moveToggle', 'Move: ' + (moving ? 'on' : 'off'));
+};
+for (const [key, el] of Object.entries(overlays)){
   el.addEventListener('pointerdown', e => {
-    if (!movingOn) return;
+    if (!stageDiv.classList.contains('moving') || !e.isPrimary) return;
     e.preventDefault();
     const sr = stageDiv.getBoundingClientRect();
     const er = el.getBoundingClientRect();
     const offX = e.clientX - er.left, offY = e.clientY - er.top;
     try { el.setPointerCapture(e.pointerId); } catch(_){}
-    const move = ev => {
+    const drag = new AbortController();
+    const options = { signal: drag.signal };
+    el.addEventListener('pointermove', ev => {
+      if (ev.pointerId !== e.pointerId) return;
       let l = ev.clientX - sr.left - offX;
       let t = ev.clientY - sr.top - offY;
       l = Math.max(0, Math.min(l, sr.width  - er.width));
       t = Math.max(0, Math.min(t, sr.height - er.height));
       overlayPos[key] = { l: +(l / sr.width  * 100).toFixed(2), t: +(t / sr.height * 100).toFixed(2) };
       applyPos(el, key);
-    };
-    const up = () => {
-      el.removeEventListener('pointermove', move);
-      el.removeEventListener('pointerup', up);
-      saveSettings();
-    };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', up);
+    }, options);
+    // Touch gestures can end in pointercancel instead of pointerup.
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']){
+      el.addEventListener(event, ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        drag.abort();
+        saveSettings();
+      }, options);
+    }
   });
   el.addEventListener('dblclick', () => {
-    if (!movingOn) return;
+    if (!stageDiv.classList.contains('moving')) return;
     overlayPos[key] = null; applyPos(el, key); saveSettings();
   });
-});
+}
 function skipBy(seconds){
   const duration = curDur();
   if (activeIdx < 0 || !Number.isFinite(duration) || duration <= 0) return;
@@ -2114,6 +2076,13 @@ function togglePlay(){
   if (video.paused) video.play().catch(()=>{}); else video.pause();
 }
 
+// Use the same action and disabled state for menu buttons and their shortcuts.
+const shortcuts = {
+  p: 'presentBtn', m: 'metaToggle', s: 'subToggle', t: 'clockToggle',
+  b: 'subPos', g: 'subBg', v: 'moveToggle', z: 'earlier', x: 'later', 0: 'syncReset',
+  ',': 'uiMinus', '.': 'uiPlus', '[': 'metaMinus', ']': 'metaPlus',
+  '-': 'subMinus', '_': 'subMinus', '+': 'subPlus', '=': 'subPlus',
+};
 document.addEventListener('keydown', e => {
   for (const [dialog, close] of dialogs){
     if (!dialogOpen(dialog)) continue;
@@ -2138,23 +2107,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (e.key === 'j' || e.key === 'l'){ skipBy(e.key === 'j' ? -10 : 10); return; }
-  if (e.key === 'z' || e.key === 'x' || e.key === '0'){
-    adjustSync(e.key === 'z' ? -0.25 : e.key === 'x' ? 0.25 : 0);
-    return;
-  }
-  if (e.key === 'm') $('metaToggle').click();
-  else if (e.key === 's') $('subToggle').click();
-  else if (e.key === 't') $('clockToggle').click();
-  else if (e.key === 'b') $('subPos').click();
-  else if (e.key === 'g') $('subBg').click();
-  else if (e.key === 'v') $('moveToggle').click();
-  else if (e.key === ',') $('uiMinus').click();
-  else if (e.key === '.') $('uiPlus').click();
-  else if (e.key === 'p') $('presentBtn').click();
-  else if (e.key === '+' || e.key === '=') setSubSize(4);
-  else if (e.key === '-' || e.key === '_') setSubSize(-4);
-  else if (e.key === ']') setMetaSize(2);
-  else if (e.key === '[') setMetaSize(-2);
+  if (Object.hasOwn(shortcuts, e.key)) $(shortcuts[e.key]).click();
   else if (e.key === 'ArrowRight' && e.shiftKey && activeIdx < items.length-1) load(activeIdx+1);
   else if (e.key === 'ArrowLeft' && e.shiftKey && activeIdx > 0) load(activeIdx-1);
 });
@@ -2212,67 +2165,42 @@ const mbModal = $('mbModal'), mbRows = $('mbRows'), mbPreview = $('mbPreview'), 
 let mbDragRow = null;
 
 function mbAddRow(k='', v=''){
-  const row = document.createElement('div');
-  row.className = 'mb-row';
-  const grip = document.createElement('span');
-  grip.className = 'mb-grip'; grip.textContent = '⠿'; grip.title = 'Drag to reorder'; grip.setAttribute('draggable', 'true');
+  const row = element('div', 'mb-row');
+  const grip = element('span', 'mb-grip', '⠿');
+  grip.title = 'Drag to reorder'; grip.draggable = true;
   grip.addEventListener('dragstart', e => { mbDragRow = row; row.classList.add('mb-dragging'); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; });
   grip.addEventListener('dragend', () => { row.classList.remove('mb-dragging'); mbDragRow = null; mbUpdate(); });
-  const ik = document.createElement('input'); ik.type='text'; ik.className='mb-k'; ik.placeholder='Key (e.g. Lecture)'; ik.value=k;
-  const iv = document.createElement('input'); iv.type='text'; iv.className='mb-v'; iv.placeholder='Value'; iv.value=v;
-  const del = document.createElement('button'); del.className='mb-del'; del.textContent='✕'; del.title='Remove field';
-  ik.addEventListener('input', mbUpdate);
-  iv.addEventListener('input', mbUpdate);
+  const ik = element('input', 'mb-k'), iv = element('input', 'mb-v');
+  ik.type = iv.type = 'text';
+  ik.placeholder = 'Key (e.g. Lecture)'; ik.value = k;
+  iv.placeholder = 'Value'; iv.value = v;
+  const del = element('button', 'mb-del', '✕');
+  del.title = 'Remove field';
   del.addEventListener('click', () => { row.remove(); mbUpdate(); });
   row.append(grip, ik, iv, del);
   mbRows.appendChild(row);
 }
+mbRows.addEventListener('input', mbUpdate);
 function mbPairs(){
-  const out = [];
-  mbRows.querySelectorAll('.mb-row').forEach(r => {
-    const k = r.querySelector('.mb-k').value.trim();
-    const v = r.querySelector('.mb-v').value;
-    if (k) out.push([k, v]);
-  });
-  return out;
+  return [...mbRows.children].map(row => [
+    row.querySelector('.mb-k').value.trim(), row.querySelector('.mb-v').value
+  ]).filter(([key]) => key);
 }
-function mbJson(){
-  const o = {};
-  mbPairs().forEach(([k,v]) => o[k] = v);
-  return JSON.stringify(o, null, 2);
-}
-function mbUpdate(){
-  mbPreview.replaceChildren();
-  mbPairs().forEach(([k,v]) => {
-    const d = document.createElement('div');
-    const sp = document.createElement('span'); sp.className = 'k'; sp.textContent = k + ': ';
-    d.appendChild(sp); d.appendChild(document.createTextNode(v));
-    mbPreview.appendChild(d);
-  });
-}
+function mbJson(){ return JSON.stringify(Object.fromEntries(mbPairs()), null, 2); }
+function mbUpdate(){ renderFields(mbPreview, mbPairs()); }
 function mbFill(obj){
   mbRows.replaceChildren();
-  Object.entries(obj).forEach(([k,v]) => mbAddRow(k, typeof v === 'object' ? JSON.stringify(v) : String(v)));
-  if (!Object.keys(obj).length) mbAddRow('', '');
+  for (const [key, value] of Object.entries(obj)) mbAddRow(key, fieldText(value));
+  if (!mbRows.childElementCount) mbAddRow();
+  mbUpdate();
 }
 function openMb(){
-  mbRows.replaceChildren();
-  let prefilled = false;
-  if (curMetaType === 'json' && curMetaText){
-    try {
-      const o = JSON.parse(curMetaText);
-      if (o && typeof o === 'object' && !Array.isArray(o)){ mbFill(o); prefilled = Object.keys(o).length > 0; }
-    } catch(e){ /* fall through */ }
-  }
-  if (!prefilled){ mbAddRow('Lecture',''); mbAddRow('Date',''); }
+  const fields = currentFields(curMetaText, curMetaType);
+  mbFill(fields && Object.keys(fields).length ? fields : { Lecture: '', Date: '' });
   const cur = activeIdx >= 0 ? items[activeIdx] : null;
   mbName.value = cur ? cur.name : 'metadata';
-  mbUpdate();
   showDialog(mbModal);
   mbName.focus();
-}
-function closeMb(){
-  hideDialog(mbModal);
 }
 function mbSafeName(){
   const n = (mbName.value || 'metadata').trim().replace(/\.json$/i,'').replace(/[\\/:*?"<>|]/g,'_');
@@ -2287,14 +2215,13 @@ $('mbLoadInput').onchange = async e => {
   e.target.value = '';
   if (!f) return;
   let o;
-  try { o = JSON.parse((await f.text()).replace(/^\uFEFF/, '')); }
+  try { o = metadataObject(await f.text()); }
   catch(err){ alert('That file is not valid JSON.'); return; }
-  if (!o || typeof o !== 'object' || Array.isArray(o)){ alert('Expected a JSON object of key/value fields.'); return; }
+  if (!o){ alert('Expected a JSON object of key/value fields.'); return; }
   mbFill(o);
   mbName.value = f.name.replace(/\.json$/i, '');
-  mbUpdate();
 };
-registerDialog(mbModal, 'mbClose', closeMb);
+registerDialog(mbModal, 'mbClose');
 mbRows.addEventListener('dragover', e => {
   e.preventDefault();
   if (!mbDragRow) return;
@@ -2310,10 +2237,9 @@ $('mbApply').onclick = () => {
     items[activeIdx].metaType = 'json';
     renderList();
   }
-  showMeta = true; setLbl('metaToggle', 'Metadata: on');
-  renderMeta(curMetaText, curMetaType);
-  saveSettings();
-  closeMb();
+  if (showMeta) renderMeta(curMetaText, curMetaType);
+  else $('metaToggle').click();
+  hideDialog(mbModal);
 };
 $('mbCopy').onclick = async () => {
   try {
@@ -2321,14 +2247,7 @@ $('mbCopy').onclick = async () => {
     const b = $('mbCopy'); b.textContent = 'Copied!'; setTimeout(() => b.textContent = 'Copy JSON', 1200);
   } catch(e){ /* clipboard blocked (e.g. file://) — use Download instead */ }
 };
-$('mbDownload').onclick = () => {
-  const blob = new Blob([mbJson()], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = mbSafeName();
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+$('mbDownload').onclick = () => downloadFile(mbSafeName(), mbJson(), 'application/json');
 </script>
 </body>
 </html>
