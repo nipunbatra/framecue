@@ -102,13 +102,13 @@ A fork on a different web origin needs one-time Google Cloud configuration:
 
 The client ID is public and must be present in browser source, but it should remain origin-restricted in Google Cloud. Never put a client secret, API key, access token, refresh token, `oauth_credentials.json`, or token pickle into this repository. In particular, the desktop credentials from `video-process` cannot be reused by this static web app; they use a different OAuth client type and contain secret/refreshable material.
 
-The in-app browser uses read-only `files.list` requests and filters the result to folders, audio and video files. Playback uses `files.get?alt=media` with the short-lived access token. Since a native `<video>` request cannot attach that OAuth header, the selected file is fully buffered into a temporary browser blob before playback. The same 1 GB guard applies; larger private videos should be downloaded locally first.
+The in-app browser uses read-only `files.list` requests and filters the result to folders, audio and video files. Playback uses `files.get?alt=media` with the short-lived access token. Since a native `<video>` request cannot attach that OAuth header, the selected file is fully buffered into a temporary browser blob before playback. The same 1 GB guard applies. Download larger private videos locally first. Each folder is limited to 100 pages or 10,000 distinct playable files and subfolders, whichever comes first.
 
 #### Buffering remote video
 
 Remote links stream with `preload="auto"` by default, so the browser buffers ahead without waiting for the entire file. For a fragile connection, enable **Buffer the full remote file before playing** in the link dialog. The app downloads into a temporary in-memory blob, reports progress, caps the allocation at 1 GB, and aborts it if you switch videos.
 
-Full buffering requires the remote host to allow cross-origin browser downloads (CORS). If it does not, the app explains why and falls back to ordinary streaming. YouTube controls its own buffering. Buffered blobs disappear when the tab closes or another source replaces them.
+Full buffering requires the remote host to allow cross-origin browser downloads (CORS). If it does not, the app explains why and falls back to ordinary streaming. After 30 seconds without download progress, FrameCue tries ordinary streaming for public links. For a private Drive file it shows an error and keeps the file private. Select the recording again to retry. YouTube controls its own buffering. Buffered blobs disappear when the tab closes or another source replaces them.
 
 #### Matching sidecars to linked video
 
@@ -184,24 +184,33 @@ Then point the app at a folder of videos (see [Usage](#usage)). It all runs insi
 
 ```bash
 uv run --with-requirements requirements-dev.txt pytest tests/ -q          # full suite
+uv run --with-requirements requirements-dev.txt pytest tests/ -q --webkit # alternate browser engine
 uv run --with-requirements requirements-dev.txt pytest tests/ -q --live   # + real YouTube embed
 ```
 
-After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the published HTML and Markdown files byte for byte, plays local audio at phone width and seeks through the hosted demo.
+For WebKit, first run `uv run --with-requirements requirements-dev.txt playwright install webkit`. The full media suite needs a browser and system with the demo codecs installed. The optional live YouTube test uses Google Chrome.
+
+After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the published HTML and Markdown files byte for byte, plays local audio at phone width and seeks through the hosted demo. Use `pytest tests/ -q --deployed` in the same environment to exercise all HTTP tests against Pages. Isolated scripts and file-based tests still run from the checkout.
 
 See the [privacy policy](privacy.html) for the exact Google user-data handling and retention behavior.
 
 ## Working on the player
 
-Edit `app.html` directly. The three named script blocks run in order and the file needs no build step.
+Edit `app.html` directly. The named script blocks run in order and the file needs no build step.
 
 | Script | Responsibility |
 | --- | --- |
 | `media-library` | Recognize file formats, parse links, match attachments and merge recordings. Preserve the current record by object identity across sorting. |
 | `sidecars` | Parse and index captions, format time and metadata, and manage independent file reads. Only the latest read for a given attachment may update the display. |
-| `player` | Connect the library and attachments to the UI, native media, YouTube and Drive. |
+| `transfers` | Own the request lifecycle, inactivity timer, shared response reader, byte limits and cancellation. |
+| `drive-files` | Validate Drive rows, follow bounded pagination and construct authenticated requests from file IDs. |
+| `player` | Own UI state, sign-in, playback, streaming fallback and the visible controls. |
 
-Keep the first two blocks independent of the page and network. The parser tests load their exact contents into a blank browser page. For a focused check run `uv run --with-requirements requirements-dev.txt pytest tests/test_parsing.py tests/test_library.py -q`. The library tests exercise the assembled player, including out-of-order file reads.
+Keep the first four blocks independent of the UI. The parser and transfer tests run their exact contents in a blank browser page. Each folder listing and each media download has its own cancellation signal. Check it before changing the UI after an asynchronous operation. Only the Drive module constructs bearer headers.
+
+Use native playback events for clock updates and paused seeks. Only active captions during playback need animation frames. The YouTube iframe lacks a time-update event, so a visible overlay also checks for seeks every 250 ms when the frame loop is off.
+
+For a focused check, run `uv run --with-requirements requirements-dev.txt pytest tests/test_parsing.py tests/test_transfers.py tests/test_library.py -q`. The library tests exercise the assembled player, including out-of-order file reads.
 
 ## Maintaining the changelog
 

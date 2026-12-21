@@ -275,3 +275,33 @@ def test_clock_padding_changes_without_text_resize(app):
         box = app.locator("#clock").bounding_box()
         assert box["x"] + box["width"] <= width + .5
         assert box["y"] + box["height"] <= 360.5
+
+
+@pytest.mark.parametrize("paused", [False, True], ids=["empty", "paused"])
+def test_idle_player_does_not_schedule_animation_frames(app, paused):
+    if paused:
+        prepare_pair(app)
+    frames = app.evaluate("""async () => {
+        const raf = window.requestAnimationFrame;
+        let scheduled = 0;
+        window.requestAnimationFrame = callback => { scheduled++; return raf(callback); };
+        await new Promise(resolve => setTimeout(resolve, 200));
+        return scheduled;
+    }""")
+    assert frames <= 1
+
+
+def test_paused_overlays_catch_up_after_hidden_seek(app):
+    prepare_pair(app)
+    app.keyboard.press("s")
+    app.keyboard.press("t")
+    assert app.text_content("#subs") == ""
+    app.evaluate("video.currentTime = .25")
+    app.wait_for_function("!video.seeking")
+    app.keyboard.press("t")
+    assert app.text_content("#elapsed") == "0:00"
+    app.evaluate("video.currentTime = 1.25")
+    app.wait_for_function("!video.seeking")
+    app.keyboard.press("s")
+    assert app.text_content("#subs") == "Example"
+    assert app.text_content("#elapsed") == "0:01"

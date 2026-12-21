@@ -13,6 +13,10 @@ Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 g
 - Drive sign-in and retry share one setup path. Closing a picker invalidates its callbacks, and a late folder response cannot clear a newer session.
 - Separated file matching and caption parsing from the player UI. Metadata and subtitles load independently, reuse unchanged files and discard stale reads after edits.
 - Updating metadata or detecting audio now refreshes just the current recording’s tags. Google sign-in and YouTube share script loading, timeout cleanup and retry handling.
+- Native clock updates follow playback events. Only playing captions request animation frames. Paused seeks and subtitle timing changes still refresh the display.
+- Media, Drive listings and standalone HTML downloads share a stream reader. Requests time out after 30 seconds without progress. Media buffering rejects empty or incomplete responses, and download notices leave playback errors visible.
+- Drive keeps full filenames, skips malformed rows and deduplicates IDs. Folder browsing stops at 100 pages or 10,000 entries. Authenticated media requests use the Drive API endpoint derived from the file ID.
+- Dialogs restore focus to the opening control even when a pointer click leaves focus elsewhere. The browser suite now supports WebKit and can run HTTP tests against the deployed site.
 - Added regression tests for idle controls, timer placement, dialog focus, cancelled requests, keyboard controls, metadata export and the separation of private and public requests.
 
 ## v2026.12.17 — Audio playback and subtitle timing

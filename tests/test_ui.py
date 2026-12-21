@@ -364,3 +364,11 @@ def test_applying_metadata_turns_display_back_on_and_persists(app):
     assert app.text_content("#metaToggle .lbl") == "Metadata: on"
     app.reload()
     assert app.text_content("#metaToggle .lbl") == "Metadata: on"
+
+
+def test_keyboard_returns_to_menu_after_opening_metadata_from_menu(app):
+    app.click("#menuToggle")
+    app.click("#menuMetaBuild")
+    assert app.is_visible("#mbModal")
+    app.keyboard.press("Escape")
+    assert app.locator("#menuToggle:focus").count() == 1

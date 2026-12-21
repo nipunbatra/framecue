@@ -15,6 +15,7 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
+SITE = "https://nipunbatra.github.io/framecue"
 FAKE_YT = (pathlib.Path(__file__).parent / "fake_yt.js").read_text()
 FAKE_GOOGLE = (pathlib.Path(__file__).parent / "fake_google.js").read_text()
 
@@ -23,7 +24,9 @@ BROWSER_ARGS = ["--autoplay-policy=no-user-gesture-required", "--mute-audio"]
 
 def pytest_addoption(parser):
     parser.addoption("--deployed", action="store_true", default=False,
-                     help="run test_release.py against the published GitHub Pages site")
+                     help="run HTTP-based tests against the published GitHub Pages site")
+    parser.addoption("--webkit", action="store_true", default=False,
+                     help="use Playwright WebKit instead of Chromium")
     parser.addoption("--live", action="store_true", default=False,
                      help="also run tests that hit the real YouTube embed over the network")
 
@@ -47,8 +50,11 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 
 @pytest.fixture(scope="session")
-def http_root():
-    """Serve the repo over http on a random free port (YouTube blocks file:// embeds)."""
+def http_root(request):
+    """Use the same HTTP origin for integration and release tests."""
+    if request.config.getoption("--deployed"):
+        yield SITE
+        return
     handler = functools.partial(_QuietHandler, directory=str(REPO))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -64,7 +70,11 @@ def playwright():
 
 
 @pytest.fixture(scope="session")
-def browser(playwright):
+def browser(playwright, request):
+    if request.config.getoption("--webkit"):
+        with playwright.webkit.launch() as webkit:
+            yield webkit
+        return
     last = None
     for kwargs in (
         {"channel": "chrome"},
@@ -115,3 +125,19 @@ def add_files(page, *files):
 
 def demo_file(name):
     return str(REPO / "demo" / name)
+
+
+def fulfill_demo(route):
+    route.fulfill(
+        path=demo_file("demo-lecture.mp4"),
+        content_type="video/mp4",
+        headers={"Access-Control-Allow-Origin": "*", "Accept-Ranges": "bytes"},
+    )
+
+
+def load_modules(page, *names):
+    """Run the actual standalone scripts on a blank page without initializing the UI."""
+    html = (REPO / "app.html").read_text(encoding="utf-8")
+    for name in names:
+        script = html.split(f'<script id="{name}">', 1)[1].split("</script>", 1)[0]
+        page.add_script_tag(content=script)
