@@ -1,5 +1,9 @@
 """Keyboard shortcuts, overlay controls, settings persistence, move mode, builder."""
 
+import json
+
+import pytest
+
 from conftest import add_files
 
 FAKE_MP4 = b"\x00\x00\x00\x18ftypmp42"
@@ -277,3 +281,86 @@ def test_dialog_keyboard_focus_and_return(app):
         app.keyboard.press("Escape")
         assert not app.is_visible(dialog)
         assert app.locator(opener).evaluate("el => el === document.activeElement")
+
+
+def test_metadata_preview_apply_and_export_use_the_same_fields(app, tmp_path):
+    setup_video(app, with_meta=False)
+    app.click("#metaBuild")
+    fields = {"__proto__": "label", "Topic": "<b>text</b>", "Details": {"level": 1}, "Score": 0}
+    app.set_input_files("#mbLoadInput", {
+        "name": "recording.json", "mimeType": "application/json",
+        "buffer": json.dumps(fields).encode("utf-8-sig"),
+    })
+    app.wait_for_function("mbName.value === 'recording'")
+    preview = app.text_content("#mbPreview")
+    assert app.locator("#mbPreview b").count() == 0
+    assert "Score: 0" in preview and 'Details: {"level":1}' in preview
+    with app.expect_download() as result:
+        app.click("#mbDownload")
+    assert result.value.suggested_filename == "recording.json"
+    path = tmp_path / "recording.json"
+    result.value.save_as(path)
+    assert json.loads(path.read_text()) == {
+        "__proto__": "label", "Topic": "<b>text</b>", "Details": '{"level":1}', "Score": "0",
+    }
+    app.click("#mbApply")
+    assert app.text_content("#meta") == preview
+    assert app.locator("#meta b").count() == 0
+
+
+@pytest.mark.parametrize("plus,minus,key,property_name,expected", [
+    ("subPlus", "subMinus", "+", "--sub-size", "38px"),
+    ("subPlus", "subMinus", "=", "--sub-size", "38px"),
+    ("metaPlus", "metaMinus", "]", "--meta-size", "20px"),
+    ("uiPlus", "uiMinus", ".", "--effective-scale", "1.1"),
+])
+def test_menu_and_keyboard_use_same_size_steps(app, plus, minus, key, property_name, expected):
+    app.click("#menuToggle")
+    app.click("#fitToggle")
+
+    def current_size():
+        return app.evaluate("name => getComputedStyle(document.documentElement).getPropertyValue(name).trim()", property_name)
+
+    initial = current_size()
+    app.click("#" + plus)
+    assert current_size() == expected
+    app.click("#" + minus)
+    assert current_size() == initial
+    app.keyboard.press("Escape")
+    app.keyboard.press(key)
+    assert current_size() == expected
+    app.reload()
+    assert current_size() == expected
+
+
+def test_cancelled_drag_does_not_follow_the_next_pointer(app):
+    setup_video(app)
+    app.keyboard.press("v")
+    clock = app.locator("#clock")
+
+    def dispatch(kind, x, pointer_id=4):
+        clock.dispatch_event(kind, {"pointerId": pointer_id, "isPrimary": True, "clientX": x, "clientY": 80})
+
+    dispatch("pointerdown", 900)
+    dispatch("pointermove", 720)
+    moved = app.evaluate("overlayPos.clock")
+    assert moved
+    dispatch("pointermove", 250, pointer_id=5)
+    assert app.evaluate("overlayPos.clock") == moved
+    dispatch("pointercancel", 720)
+    dispatch("pointermove", 320)
+    assert app.evaluate("overlayPos.clock") == moved
+    app.reload()
+    assert app.evaluate("overlayPos.clock") == moved
+
+
+def test_applying_metadata_turns_display_back_on_and_persists(app):
+    setup_video(app)
+    app.keyboard.press("m")
+    app.click("#metaBuild")
+    app.locator("#mbRows .mb-v").fill("Updated")
+    app.click("#mbApply")
+    assert app.text_content("#meta") == "A: Updated"
+    assert app.text_content("#metaToggle .lbl") == "Metadata: on"
+    app.reload()
+    assert app.text_content("#metaToggle .lbl") == "Metadata: on"

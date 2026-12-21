@@ -366,3 +366,48 @@ def test_drive_browser_focus_cycles_and_returns_to_menu(app):
     assert app.locator("#driveBrowserClose:focus").count() == 1
     app.keyboard.press("Escape")
     assert app.locator("#menuToggle:focus").count() == 1
+
+
+def test_dismissed_account_picker_cannot_override_new_sign_in(app):
+    # Deliver callbacks out of order, without relying on network timings.
+    app.route(LIST_API, lambda route: fulfill_listing(route))
+    configure(app)
+    app.evaluate("""() => {
+        window.dismissed = __lastTokenConfig;
+        window.__googleTokenDelay = 60000;
+    }""")
+    app.click("#driveConnect")
+    app.keyboard.press("Escape")
+    app.evaluate("dismissed.callback(__googleTokenResponse)")
+    assert not app.is_visible("#driveBrowserModal")
+    assert app.evaluate("googleAccessToken") is None
+
+    configure(app)
+    app.click("#driveConnect")
+    app.evaluate("""() => {
+        dismissed.error_callback({type: 'popup_closed'});
+        dismissed.callback(__googleTokenResponse);
+    }""")
+    assert app.locator("#driveConnect").is_disabled()
+    assert app.evaluate("googleAccessToken") is None
+    app.evaluate("__lastTokenConfig.callback(__googleTokenResponse)")
+    app.wait_for_selector(".drive-entry")
+
+
+def test_cancelled_folder_response_cannot_log_out_current_session(app):
+    connect_and_browse(app)
+    app.evaluate("""() => {
+        const fetchOriginal = window.fetch;
+        window.fetch = () => new Promise(resolve => {
+            window.finishFolder = () => resolve(new Response('', {status:403}));
+        });
+        window.oldListing = browseDriveFolder('previous', [{id:'previous', name:'Previous'}]);
+        window.fetch = fetchOriginal;
+    }""")
+    app.keyboard.press("Escape")
+    open_drive_dialog(app)
+    app.wait_for_selector(".drive-entry")
+    app.evaluate("finishFolder(); oldListing")
+    assert app.is_visible("#driveBrowserModal")
+    assert app.evaluate("hasGoogleToken()")
+    assert "Private Lecture.mp4" in app.text_content("#driveBrowserList")
