@@ -131,6 +131,10 @@ Then:
 
 > Playback uses the browser's codecs — **MP4 (H.264)** and **WebM** are safe. `.mkv`/`.avi` may not decode in Chrome.
 
+**If a recording shows as empty on Windows**, move it and its attachments to a short folder such as `C:\Media\02-05\` and select them again. For ZIP downloads, extract into that short folder first. If needed, shorten all the filenames together, keeping the same base name for the recording, captions and metadata. Periods inside a title are fine. If File Explorer also shows zero bytes after extraction, download the individual recording again.
+
+In our Windows Chrome and Edge tests, a file with a 259-character full path was readable. At 260 characters the browser reported zero bytes for the same recording. This can affect just one attachment because `.json` adds one more character than `.mp4`. Some folders can appear empty in the picker. The exact limit may vary.
+
 ## Adjust subtitles during playback
 
 Use **Menu → Overlay controls** or press `z` to show captions earlier and `x` to show them later. Each step shifts the captions by 0.25 seconds, up to one minute either way. Press `0` to reset. The adjustment stays with the recording while you switch clips. Replacing the recording or subtitle file, or reloading the page, clears it. The original files and player clock stay unchanged.
@@ -190,7 +194,9 @@ uv run --with-requirements requirements-dev.txt pytest tests/ -q --live   # + re
 
 For WebKit, first run `uv run --with-requirements requirements-dev.txt playwright install webkit`. The full media suite needs a browser and system with the demo codecs installed. The optional live YouTube test uses Google Chrome.
 
-After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the published HTML and Markdown files byte for byte, plays local audio at phone width and seeks through the hosted demo. Use `pytest tests/ -q --deployed` in the same environment to exercise all HTTP tests against Pages. Isolated scripts and file-based tests still run from the checkout.
+Run `uv run --with-requirements requirements-dev.txt pytest tests/test_local_paths.py -q` to check local file and folder selection. The tests create temporary recordings from the bundled demo and exercise both the standalone HTML and the served app. Windows CI runs path, playback and library tests separately in Chrome and Edge alongside the full Linux suite. To require a specific browser, add `--chromium-channel chrome` or `--chromium-channel msedge`.
+
+After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the published HTML and Markdown files byte for byte, plays local audio at phone width and seeks through the hosted demo. Use `pytest tests/ -q --deployed` in the same environment to exercise all HTTP tests and long-path imports against Pages. Isolated scripts and standalone file checks still run from the checkout. To repeat the Linux and Windows jobs against Pages, run `gh workflow run test.yml --ref main -f deployed=true` after the deployment finishes.
 
 See the [privacy policy](privacy.html) for the exact Google user-data handling and retention behavior.
 

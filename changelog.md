@@ -2,6 +2,14 @@
 
 Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 group changes by day from the Git history.
 
+## v2026.12.22 — Long local paths and playback errors
+
+- Local playback errors show recovery steps above the filename. Very long names stay on one line in the error panel, with the full name available on hover and in the library.
+- FrameCue suggests a shorter path when a browser reports zero bytes, returns an empty folder or cannot read an attachment. A missing attachment does not stop playback.
+- After a zero-byte playback failure, selecting one nonempty file with the same name in a different folder automatically starts that copy. An ambiguous selection leaves the current item in place.
+- File drops retain a copy of the browser’s file list until the asynchronous entry reader finishes, so a failed read can fall back to direct files.
+- Windows Chrome and Edge tests check full paths from 258 to 261 characters, long filenames, deep folders, Unicode and names that differ only at the end. They verify native file access separately and require playback, captions and metadata after recovery.
+
 ## v2026.12.21 — Presentation controls and timecode
 
 - Exit hides after 2.5 seconds of inactivity during playback. Moving the pointer, tapping the player or pausing restores it. Keyboard focus keeps the button visible.

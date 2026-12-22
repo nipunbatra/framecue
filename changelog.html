@@ -38,6 +38,17 @@
 <!-- Generated from changelog.md by scripts/changelog.py -->
 <h1>FrameCue changelog</h1>
 <p>Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 group changes by day from the Git history.</p>
+<section id="v2026.12.22">
+  <div><a href="#v2026.12.22">v2026.12.22</a>
+    <time datetime="2026-12-22">22 December 2026</time></div>
+  <div><h2>Long local paths and playback errors</h2><ul>
+    <li>Local playback errors show recovery steps above the filename. Very long names stay on one line in the error panel, with the full name available on hover and in the library.</li>
+    <li>FrameCue suggests a shorter path when a browser reports zero bytes, returns an empty folder or cannot read an attachment. A missing attachment does not stop playback.</li>
+    <li>After a zero-byte playback failure, selecting one nonempty file with the same name in a different folder automatically starts that copy. An ambiguous selection leaves the current item in place.</li>
+    <li>File drops retain a copy of the browser’s file list until the asynchronous entry reader finishes, so a failed read can fall back to direct files.</li>
+    <li>Windows Chrome and Edge tests check full paths from 258 to 261 characters, long filenames, deep folders, Unicode and names that differ only at the end. They verify native file access separately and require playback, captions and metadata after recovery.</li>
+  </ul></div>
+</section>
 <section id="v2026.12.21">
   <div><a href="#v2026.12.21">v2026.12.21</a>
     <time datetime="2026-12-21">21 December 2026</time></div>

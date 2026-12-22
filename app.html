@@ -327,8 +327,15 @@
   }
   .placeholder strong { display: block; margin-bottom: 5px; color: var(--text); font-size: 20px; letter-spacing: -.02em; }
   .placeholder span { display: block; max-width: 420px; margin: auto; }
-  .placeholder.error { color: #ffd2d2; }
-  .placeholder.error .placeholder-panel { padding: 20px; border: 1px solid rgba(255,120,120,.22); border-radius: 12px; background: rgba(60,14,18,.18); }
+  .placeholder.error { color: #ffd2d2; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .placeholder.error .placeholder-panel {
+    max-height: 100%; overflow: auto; overflow-wrap: anywhere; pointer-events: auto;
+    padding: 20px; border: 1px solid rgba(255,120,120,.22); border-radius: 12px; background: rgba(60,14,18,.18);
+  }
+  .error-filename {
+    display: block; margin-top: 10px; font-size: 12px; color: var(--muted);
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
   .placeholder a { color: var(--accent-strong); pointer-events: auto; }
   #loadStatus {
     position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 4;
@@ -508,7 +515,7 @@
       <button id="menuPresent" type="button" role="menuitem"><span>Presentation mode</span><small>P or Esc to exit</small></button>
       <a href="https://nipunbatra.github.io/framecut/" target="_blank" rel="noopener noreferrer" role="menuitem"><span>FrameCut</span><small>trim Drive video</small></a>
       <a href="https://github.com/nipunbatra/framecue" target="_blank" rel="noopener noreferrer" role="menuitem"><span>Documentation and source</span><small>GitHub</small></a>
-      <a href="changelog.html" target="_blank" rel="noopener noreferrer" role="menuitem"><span>Changelog</span><small id="appVersion">v2026.12.21</small></a>
+      <a href="changelog.html" target="_blank" rel="noopener noreferrer" role="menuitem"><span>Changelog</span><small id="appVersion">v2026.12.22</small></a>
       <a href="privacy.html" target="_blank" rel="noopener noreferrer" role="menuitem"><span>Privacy</span><small>Google data use</small></a>
       <div class="menu-rule" role="separator"></div>
       <div class="menu-heading">Overlay controls</div>
@@ -1199,6 +1206,7 @@ function setPlaceholder(message, kind='', link=null){
   }
   placeholder.className = 'placeholder' + (kind ? ' ' + kind : '');
   placeholder.replaceChildren(panel);
+  return panel;
 }
 function hidePlaceholder(){ placeholder.classList.add('hidden'); placeholder.classList.remove('error'); }
 function setLoadStatus(message='', progress=null, kind=''){
@@ -1215,6 +1223,12 @@ function setLoadStatus(message='', progress=null, kind=''){
 }
 
 /* ---------- media library view ---------- */
+const retryPath = 'Try a shorter folder path or filename, then select the files again.';
+function reportEmptyFolder(){
+  const message = 'The browser found no files in this folder. ' + retryPath;
+  if (currentItem()) showNotice(message, 6000);
+  else setPlaceholder(message, 'error');
+}
 function updateLibrary(next, selected, play){
   items = next;
   activeIdx = items.indexOf(selected);
@@ -1226,6 +1240,14 @@ function updateLibrary(next, selected, play){
 function addFiles(fileList){
   const active = currentItem(), previousFile = active?.video;
   const { videos } = mediaLibrary.indexFiles(fileList, items);
+  // Moving a file to a shorter folder changes its library key. Only retry
+  // a failed zero-byte selection if this pick contains one clear match.
+  if (video.error && previousFile?.size === 0 && active.video === previousFile){
+    const picked = new Set(fileList);
+    const matches = videos.filter(it => picked.has(it.video) &&
+      it.video.name === previousFile.name && it.video.size > 0);
+    if (matches.length === 1) return updateLibrary(videos, matches[0], true);
+  }
   updateLibrary(videos, active, active?.video !== previousFile);
   if (!items.length && fileList.length){
     alert('No playable videos or audio found. Pick a media file such as MP4, MPEG, M4A, AAC or MP3 (or a folder containing them). ' +
@@ -1387,17 +1409,22 @@ let curMetaText = null, curMetaType = null;
 function updateClockVisibility(){
   clockEl.classList.toggle('hide', !(showClock && activeIdx >= 0));
 }
+function attachmentFailed(kind){
+  // A zero-byte recording already has its own recovery message.
+  if (currentItem()?.video?.size === 0) return;
+  showNotice('Could not read ' + kind + '. ' + retryPath, 6000);
+}
 const readCaptions = sidecars.sidecarReader(text => {
   cues = text ? sidecars.parseVTT(text) : [];
   cueAt = sidecars.indexCues(cues);
   syncLabel();
   refreshOverlays();
-});
+}, () => attachmentFailed('subtitles'));
 const readMetadata = sidecars.sidecarReader((text, type) => {
   curMetaText = text;
   curMetaType = type;
   renderMeta(text, type);
-});
+}, () => attachmentFailed('metadata'));
 function loadSides(item){
   return Promise.all([readCaptions(item.vtt), readMetadata(item.meta, item.metaType)]);
 }
@@ -1627,7 +1654,8 @@ function curDur(){ try { return isYt() ? (ytReady ? ytPlayer.getDuration() : 0) 
 /* ---------- controls ---------- */
 for (const input of [$('dirInput'), $('fileInput')]){
   input.onchange = () => {
-    addFiles(input.files);
+    if (input.files.length) addFiles(input.files);
+    else if (input === $('dirInput')) reportEmptyFolder();
     input.value = '';  // allow re-selecting the same path after a failed or edited file
   };
 }
@@ -2102,11 +2130,15 @@ video.addEventListener('error', () => {
     const name = it?.video?.name || '';
     // A .mpeg marked video by the OS can actually be an audio recording.
     if (it) it.failedMpeg = /\.mpe?g$/i.test(name);
-    const advice = it?.video?.size === 0 ? 'This file is empty. Download it again.' :
+    const advice = it?.video?.size === 0 ? 'The browser reports an empty file. ' + retryPath :
       video.error?.code === 2 ? 'Check that the file is still available and reopen it.' :
       it?.failedMpeg ? 'This browser could not decode the MPEG file. Older MPEG codecs may need local conversion to MP3 for audio or H.264 MP4 for video.' :
       'The file may be damaged or use an unsupported codec. Try exporting audio as MP3 or WAV, or video as H.264 MP4.';
-    setPlaceholder('Cannot play this file: ' + name + '. ' + advice, 'error');
+    const panel = setPlaceholder(advice, 'error');
+    panel.prepend(element('strong', '', 'Cannot play this file'));
+    const filename = element('bdi', 'error-filename', name);
+    filename.title = name;
+    panel.append(filename);
   }
 });
 function handlePlaybackEvent({type}){
@@ -2308,10 +2340,16 @@ document.addEventListener('drop', async e => {
   if (dtItems && dtItems.length && dtItems[0].webkitGetAsEntry){
     const entries = [...dtItems].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
     if (entries.length){
+      // DataTransfer is cleared after the drop event. Keep direct files as
+      // a fallback, but don't mistake a directory placeholder for a file.
+      const fallback = entries.every(entry => entry.isFile) ? [...e.dataTransfer.files] : [];
       const files = [];
       await readEntries(entries, files);
       if (activeDialog()) return;
-      if (files.length){ addFiles(files); return; }
+      if (files.length) addFiles(files);
+      else if (fallback.length) addFiles(fallback);
+      else reportEmptyFolder();
+      return;
     }
   }
   if (e.dataTransfer.files.length){ addFiles(e.dataTransfer.files); return; }
