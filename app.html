@@ -1223,6 +1223,12 @@ function setLoadStatus(message='', progress=null, kind=''){
 }
 
 /* ---------- media library view ---------- */
+const retryPath = 'Try a shorter folder path or filename, then select the files again.';
+function reportEmptyFolder(){
+  const message = 'The browser found no files in this folder. ' + retryPath;
+  if (currentItem()) showNotice(message, 6000);
+  else setPlaceholder(message, 'error');
+}
 function updateLibrary(next, selected, play){
   items = next;
   activeIdx = items.indexOf(selected);
@@ -1403,17 +1409,22 @@ let curMetaText = null, curMetaType = null;
 function updateClockVisibility(){
   clockEl.classList.toggle('hide', !(showClock && activeIdx >= 0));
 }
+function attachmentFailed(kind){
+  // A zero-byte recording already has its own recovery message.
+  if (currentItem()?.video?.size === 0) return;
+  showNotice('Could not read ' + kind + '. ' + retryPath, 6000);
+}
 const readCaptions = sidecars.sidecarReader(text => {
   cues = text ? sidecars.parseVTT(text) : [];
   cueAt = sidecars.indexCues(cues);
   syncLabel();
   refreshOverlays();
-});
+}, () => attachmentFailed('subtitles'));
 const readMetadata = sidecars.sidecarReader((text, type) => {
   curMetaText = text;
   curMetaType = type;
   renderMeta(text, type);
-});
+}, () => attachmentFailed('metadata'));
 function loadSides(item){
   return Promise.all([readCaptions(item.vtt), readMetadata(item.meta, item.metaType)]);
 }
@@ -1643,7 +1654,8 @@ function curDur(){ try { return isYt() ? (ytReady ? ytPlayer.getDuration() : 0) 
 /* ---------- controls ---------- */
 for (const input of [$('dirInput'), $('fileInput')]){
   input.onchange = () => {
-    addFiles(input.files);
+    if (input.files.length) addFiles(input.files);
+    else if (input === $('dirInput')) reportEmptyFolder();
     input.value = '';  // allow re-selecting the same path after a failed or edited file
   };
 }
@@ -2118,7 +2130,7 @@ video.addEventListener('error', () => {
     const name = it?.video?.name || '';
     // A .mpeg marked video by the OS can actually be an audio recording.
     if (it) it.failedMpeg = /\.mpe?g$/i.test(name);
-    const advice = it?.video?.size === 0 ? 'The browser reports an empty file. Try a shorter folder path and select it again. If that fails, download a fresh copy.' :
+    const advice = it?.video?.size === 0 ? 'The browser reports an empty file. ' + retryPath :
       video.error?.code === 2 ? 'Check that the file is still available and reopen it.' :
       it?.failedMpeg ? 'This browser could not decode the MPEG file. Older MPEG codecs may need local conversion to MP3 for audio or H.264 MP4 for video.' :
       'The file may be damaged or use an unsupported codec. Try exporting audio as MP3 or WAV, or video as H.264 MP4.';
@@ -2331,7 +2343,9 @@ document.addEventListener('drop', async e => {
       const files = [];
       await readEntries(entries, files);
       if (activeDialog()) return;
-      if (files.length){ addFiles(files); return; }
+      if (files.length) addFiles(files);
+      else reportEmptyFolder();
+      return;
     }
   }
   if (e.dataTransfer.files.length){ addFiles(e.dataTransfer.files); return; }

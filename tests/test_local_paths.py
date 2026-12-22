@@ -1,11 +1,12 @@
 """Exercise long paths with real files, including the standalone player."""
 
 import json
+import sys
 from shutil import copyfile
 
 import pytest
 
-from conftest import REPO, demo_file
+from conftest import REPO, add_files, demo_file
 
 
 # Keep every component within 255 bytes. The combined relative path, not
@@ -26,21 +27,66 @@ def write_recording(folder, stem, label="Example"):
     return video, captions, metadata
 
 
-def check_selection(page, picker, root, files):
-    # Inspect the browser's File API before FrameCue clears the input. This
-    # distinguishes OS/browser read failures from indexing or decoder errors.
+def pick_from_disk(page, picker, root, files):
+    """Verify native file reads independently of FrameCue and identify OS rejections."""
     page.evaluate("""picker => document.getElementById(picker).addEventListener('change', e => {
         window.selectedFiles = [...e.target.files];
     }, {once:true, capture:true})""", picker)
     page.set_input_files("#" + picker, root if picker == "dirInput" else list(files))
-    expected = {f.suffix: f.stat().st_size for f in files}
-    actual = page.evaluate("""async () => Promise.all((window.selectedFiles || []).map(async f => {
-        const ext = f.name.slice(f.name.lastIndexOf('.'));
-        try { return [ext, f.size, (await f.arrayBuffer()).byteLength]; }
-        catch (err) { return [ext, f.size, err.name]; }
+    reads = page.evaluate("""async () => Promise.all(window.selectedFiles.map(async f => {
+        try { return [f.name, f.size, (await f.arrayBuffer()).byteLength]; }
+        catch (err) { return [f.name, f.size, err.name]; }
     }))""")
-    assert sorted(actual) == sorted([ext, size, size] for ext, size in expected.items()), (
-        f"Disk path length {len(str(files[0]))}, disk bytes {expected}, browser size and read {actual}")
+    # Windows Chromium can omit a whole subtree, or report 0 bytes and
+    # NotFoundError for a nonempty file. Never accept an app timeout as proof.
+    paths = {f.name: f for f in files}
+    blocked = {f.name for f in files if sys.platform == "win32" and len(str(f)) >= 260}
+    if not reads:
+        assert picker == "dirInput" and blocked == set(paths)
+        return blocked
+    assert sorted(r[0] for r in reads) == sorted(paths)
+    unavailable = set()
+    for name, size, result in reads:
+        if name in blocked and (size, result) == (0, "NotFoundError"):
+            unavailable.add(name)
+        else:
+            expected = paths[name].stat().st_size
+            assert size == result == expected, (name, size, result, expected)
+    return unavailable
+
+
+def play_or_recover(page, picker, root, files, tmp_path):
+    """Always require decoded playback, captions and metadata, even after a failed pick."""
+    video, _, metadata = files
+    stem = video.stem
+    missing = pick_from_disk(page, picker, root, files)
+    if not missing:
+        assert page.locator("#list .item").count() == 1
+    elif video.name in missing:
+        error = page.locator("#placeholder.error")
+        error.wait_for(timeout=4000)
+        assert "shorter folder path" in error.inner_text()
+        # Move exactly the same bytes. Very long individual filenames need
+        # shortening too, including their matching subtitle and JSON names.
+        short = tmp_path / "OK"
+        short.mkdir()
+        if len(str(short / metadata.name)) >= 260:
+            stem = "Lesson.02.05"
+        copies = [copyfile(f, short / (stem + f.suffix)) for f in files]
+        assert not pick_from_disk(page, picker, short, copies)
+        if stem != video.stem:
+            page.locator("#list .item", has_text=stem).click()
+    else:
+        # A .JSON path can cross the boundary one character before .MP4.
+        assert missing == {metadata.name}
+        page.wait_for_function("video.currentTime > .1 && subsEl.textContent === 'Example'")
+        assert "metadata" in page.inner_text("#playNotice")
+        assert "shorter folder path" in page.inner_text("#playNotice")
+        source = page.evaluate("video.currentSrc")
+        page.set_input_files("#fileInput", copyfile(metadata, tmp_path / metadata.name))
+        assert page.evaluate("video.currentSrc") == source
+    assert_playing(page, stem)
+    assert page.evaluate("currentItem().video.size") == video.stat().st_size
 
 
 def assert_playing(page, stem, label="Example"):
@@ -63,36 +109,46 @@ def test_long_paths_play_with_matching_attachments(page, tmp_path, picker, folde
     files = write_recording(root.joinpath(*folders), stem)
     assert len(files[0].relative_to(tmp_path).as_posix()) > 260
     page.goto((REPO / "app.html").as_uri())
-    check_selection(page, picker, root, files)
-    assert_playing(page, stem)
-    assert page.locator("#list .item").count() == 1
-    assert page.evaluate("currentItem().video.size") == files[0].stat().st_size
+    play_or_recover(page, picker, root, files, tmp_path)
 
 
 @pytest.mark.parametrize("vary", ["folder", "filename"])
-def test_shared_prefix_keeps_recordings_and_attachments_separate(app, tmp_path, vary):
-    parent = tmp_path / "Recordings.2025"
-    for label in ("A", "B"):
-        folder = STEM + label if vary == "folder" else "Session"
-        stem = STEM + label if vary == "filename" else "Part.02.05"
-        write_recording(parent / folder, stem, label)
-
-    app.set_input_files("#dirInput", parent)
-    app.wait_for_function("items.length === 2", timeout=5000)
+def test_shared_prefix_keeps_recordings_and_attachments_separate(app, vary):
+    # Feed real demo bytes through the dropped-folder reader. This checks the
+    # full names on every OS independently of native file picker restrictions.
+    app.set_input_files("#fileInput", demo_file("demo-lecture.mp4"))
+    app.evaluate("""async ([vary, prefix]) => {
+        const video = currentItem().video;
+        const file = (name, data) => ({isFile:true, name, file:ok => ok(new File([data], name))});
+        const folder = (name, entries) => ({isDirectory:true, name,
+            createReader:() => ({readEntries:ok => { ok(entries); entries = []; }})});
+        const roots = ['A','B'].map(label => {
+            const stem = vary === 'filename' ? prefix + label : 'Part.02.05';
+            return folder(vary === 'folder' ? prefix + label : 'Session', [
+                file(stem + '.mp4', video),
+                file(stem + '.vtt', '0 --> 35\\n' + label),
+                file(stem + '.json', JSON.stringify({Topic:label}))
+            ]);
+        });
+        const files = [];
+        await readEntries([folder('Series.2025.Archive', roots)], files);
+        addFiles(files);
+    }""", [vary, STEM])
+    assert app.locator("#list .item").count() == 3  # original demo plus the two copies
+    selector = ".dir" if vary == "folder" else ".name"
     for label in ("A", "B", "A"):
-        selector = ".dir" if vary == "folder" else ".name"
         app.locator("#list .item").filter(has=app.locator(selector, has_text=STEM + label)).click()
         assert_playing(app, STEM + label if vary == "filename" else "Part.02.05", label)
 
 
-def test_retry_after_empty_long_file_keeps_attachments(app, tmp_path):
-    video, captions, metadata = write_recording(tmp_path, STEM)
-    video.write_bytes(b"")
-    app.set_input_files("#fileInput", [video, captions, metadata])
+def test_retry_after_empty_long_file_keeps_attachments(app):
+    name = STEM + ".mp4"
+    add_files(app, (name, "video/mp4", b""),
+              (STEM + ".vtt", "text/vtt", b"0 --> 35\nExample"),
+              (STEM + ".json", "application/json", b'{"Topic":"Example"}'))
     app.wait_for_selector("#placeholder.error", timeout=5000)
     assert "empty" in app.inner_text("#placeholder")
-    copyfile(demo_file("demo-lecture.mp4"), video)
-    app.set_input_files("#fileInput", video)
+    add_files(app, (name, "video/mp4", (REPO / "demo/demo-lecture.mp4").read_bytes()))
     assert_playing(app, STEM)
     assert app.locator("#list .item").count() == 1
 
@@ -149,7 +205,7 @@ def test_folder_retry_never_hijacks_a_good_or_ambiguous_selection(app, tmp_path,
     assert app.is_visible("#placeholder.error") == (state != "playing")
 
 
-@pytest.mark.parametrize("length", [259, 260, 261])
+@pytest.mark.parametrize("length", [258, 259, 260, 261])
 def test_at_path_length_boundary(app, tmp_path, length):
     stem = "Part.02.05"
     # Count the complete path. The matching .JSON path is one character longer.
@@ -157,5 +213,4 @@ def test_at_path_length_boundary(app, tmp_path, length):
     folder = tmp_path / ("a" * remaining)
     files = write_recording(folder, stem)
     assert len(str(files[0])) == length
-    check_selection(app, "fileInput", folder, files)
-    assert_playing(app, stem)
+    play_or_recover(app, "fileInput", folder, files, tmp_path)
