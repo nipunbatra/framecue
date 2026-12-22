@@ -2340,10 +2340,14 @@ document.addEventListener('drop', async e => {
   if (dtItems && dtItems.length && dtItems[0].webkitGetAsEntry){
     const entries = [...dtItems].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
     if (entries.length){
+      // DataTransfer is cleared after the drop event. Keep direct files as
+      // a fallback, but don't mistake a directory placeholder for a file.
+      const fallback = entries.every(entry => entry.isFile) ? [...e.dataTransfer.files] : [];
       const files = [];
       await readEntries(entries, files);
       if (activeDialog()) return;
       if (files.length) addFiles(files);
+      else if (fallback.length) addFiles(fallback);
       else reportEmptyFolder();
       return;
     }

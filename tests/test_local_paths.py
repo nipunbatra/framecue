@@ -6,7 +6,7 @@ from shutil import copyfile
 
 import pytest
 
-from conftest import REPO, add_files, demo_file
+from conftest import REPO, SITE, add_files, demo_file
 
 
 # Keep every component within 255 bytes. The combined relative path, not
@@ -29,9 +29,12 @@ def write_recording(folder, stem, label="Example"):
 
 def pick_from_disk(page, picker, root, files):
     """Verify native file reads independently of FrameCue and identify OS rejections."""
-    page.evaluate("""picker => document.getElementById(picker).addEventListener('change', e => {
-        window.selectedFiles = [...e.target.files];
-    }, {once:true, capture:true})""", picker)
+    page.evaluate("""picker => {
+        window.selectedFiles = null;
+        document.getElementById(picker).addEventListener('change', e => {
+            window.selectedFiles = [...e.target.files];
+        }, {once:true, capture:true});
+    }""", picker)
     page.set_input_files("#" + picker, root if picker == "dirInput" else list(files))
     reads = page.evaluate("""async () => Promise.all(window.selectedFiles.map(async f => {
         try { return [f.name, f.size, (await f.arrayBuffer()).byteLength]; }
@@ -104,16 +107,39 @@ def assert_playing(page, stem, label="Example"):
     (DEEP, "Lecture 02.05 – भाग 1 [final].v2"),
 ], ids=["repeated-title", "long-filename", "long-folder", "deep-unicode"])
 @pytest.mark.parametrize("picker", ["fileInput", "dirInput"])
-def test_long_paths_play_with_matching_attachments(page, tmp_path, picker, folders, stem):
+def test_long_paths_play_with_matching_attachments(page, tmp_path, picker, folders, stem, http_root):
     root = tmp_path / "Lectures"
     files = write_recording(root.joinpath(*folders), stem)
     assert len(files[0].relative_to(tmp_path).as_posix()) > 260
-    page.goto((REPO / "app.html").as_uri())
+    page.goto(f"{SITE}/app.html" if http_root == SITE else (REPO / "app.html").as_uri())
     play_or_recover(page, picker, root, files, tmp_path)
 
 
+def assert_distinct_recordings(app, vary, prefix):
+    selector = ".dir" if vary == "folder" else ".name"
+    for label in ("A", "B", "A"):
+        app.locator("#list .item").filter(has=app.locator(selector, has_text=prefix + label)).click()
+        assert_playing(app, prefix + label if vary == "filename" else "Part.02.05", label)
+
+
 @pytest.mark.parametrize("vary", ["folder", "filename"])
-def test_shared_prefix_keeps_recordings_and_attachments_separate(app, vary):
+def test_shared_prefix_in_folder_picker(app, tmp_path, vary):
+    root = tmp_path / "Series.2025.Archive"
+    prefix = STEM
+    if sys.platform == "win32":
+        # Both copies must be readable for this test, including their JSON files.
+        prefix = STEM[:259 - len(str(root / "A" / "Part.02.05.JSON"))]
+    for label in ("A", "B"):
+        directory = prefix + label if vary == "folder" else "Session"
+        stem = prefix + label if vary == "filename" else "Part.02.05"
+        write_recording(root / directory, stem, label)
+    app.set_input_files("#dirInput", root)
+    assert app.locator("#list .item").count() == 2
+    assert_distinct_recordings(app, vary, prefix)
+
+
+@pytest.mark.parametrize("vary", ["folder", "filename"])
+def test_shared_prefix_in_dropped_entries(app, vary):
     # Feed real demo bytes through the dropped-folder reader. This checks the
     # full names on every OS independently of native file picker restrictions.
     app.set_input_files("#fileInput", demo_file("demo-lecture.mp4"))
@@ -135,10 +161,36 @@ def test_shared_prefix_keeps_recordings_and_attachments_separate(app, vary):
         addFiles(files);
     }""", [vary, STEM])
     assert app.locator("#list .item").count() == 3  # original demo plus the two copies
-    selector = ".dir" if vary == "folder" else ".name"
-    for label in ("A", "B", "A"):
-        app.locator("#list .item").filter(has=app.locator(selector, has_text=STEM + label)).click()
-        assert_playing(app, STEM + label if vary == "filename" else "Part.02.05", label)
+    assert_distinct_recordings(app, vary, STEM)
+
+
+def test_empty_folder_does_not_interrupt_playback(app, tmp_path):
+    files = write_recording(tmp_path, "Part.02.05")
+    app.set_input_files("#fileInput", list(files))
+    assert_playing(app, "Part.02.05")
+    source = app.evaluate("video.currentSrc")
+    app.evaluate("document.getElementById('dirInput').dispatchEvent(new Event('change'))")
+    assert "shorter folder path" in app.inner_text("#playNotice")
+    assert_playing(app, "Part.02.05")
+    assert app.evaluate("video.currentSrc") == source
+
+
+def test_unreadable_drop_entries_fall_back_to_native_files(app, tmp_path):
+    files = write_recording(tmp_path, "Part.02.05")
+    app.set_input_files("#fileInput", list(files))
+    assert_playing(app, "Part.02.05")
+    app.evaluate("""() => {
+        const entry = {isFile:true, file:(_, fail) => fail()};
+        const drop = new Event('drop');
+        drop.dataTransfer = {
+            items:[{webkitGetAsEntry:() => entry}],
+            files:[new File(['0 --> 35\\nUpdated'], 'Part.02.05.vtt')]
+        };
+        document.dispatchEvent(drop);
+        drop.dataTransfer.files = [];
+    }""")
+    app.wait_for_function("subsEl.textContent === 'Updated'", timeout=3000)
+    assert app.evaluate("!video.paused && metaEl.textContent === 'Topic: Example'")
 
 
 def test_retry_after_empty_long_file_keeps_attachments(app):

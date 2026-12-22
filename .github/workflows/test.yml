@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      deployed:
+        description: Test the published GitHub Pages app against this revision
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,12 +28,12 @@ jobs:
             suite: tests/test_local_paths.py tests/test_local.py tests/test_library.py --chromium-channel chrome
           - os: windows-latest
             check: windows-edge-paths
-            suite: tests/test_local_paths.py --chromium-channel msedge
+            suite: tests/test_local_paths.py tests/test_local.py tests/test_library.py --chromium-channel msedge
     name: ${{ matrix.check }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v8.3.2
-      - name: Run offline browser suite
-        run: uv run --with-requirements requirements-dev.txt pytest ${{ matrix.suite }} -q
+      - name: Run browser suite
+        run: uv run --with-requirements requirements-dev.txt pytest ${{ matrix.suite }} -q ${{ inputs.deployed && '--deployed' || '' }}
