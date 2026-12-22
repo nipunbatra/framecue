@@ -263,7 +263,8 @@ def patch_zip(payload, section, field, value, width=4):
 
 @pytest.mark.parametrize("case,expected", [
     ("empty", "shorter path"), ("short", "incomplete"), ("truncated", "incomplete"),
-    ("no-media", "No supported"), ("duplicate", "duplicate"), ("parent", "Unsupported path"),
+    ("no-media", "No supported"), ("duplicate", "duplicate"), ("alias", "duplicate"),
+    ("encoding", "UTF-8"), ("parent", "Unsupported path"),
     ("absolute", "Unsupported path"), ("drive", "Unsupported path"), ("split", "Split ZIP"),
     ("directory-size", "directory exceeds"), ("count", "directory exceeds"),
     ("offset", "incomplete"), ("bad-name-length", "incomplete"),
@@ -278,8 +279,13 @@ def test_bad_directory_never_adds_partial_results(app, case, expected):
         payload = payload[:-1]
     elif case == "no-media":
         payload = archive({"readme.txt": "hi", "nested.zip": payload})
-    elif case == "duplicate":
-        payload = archive({"one/a.mp4": b"first", "one\\a.mp4": b"second"})
+    elif case in {"duplicate", "alias"}:
+        # Windows zipfile normalizes backslashes at write time. Patch both
+        # records afterwards so each browser actually receives the alias.
+        payload = archive({"one/a.mp4": b"first", "two/a.mp4": b"second"})
+        payload = payload.replace(b"two/a.mp4", b"one\\a.mp4" if case == "alias" else b"one/a.mp4")
+    elif case == "encoding":
+        payload = payload.replace(b"a.mp4", b"\xff.mp4")
     elif case in {"parent", "absolute", "drive"}:
         name = {"parent": "../bad.mp4", "absolute": "/bad.mp4", "drive": "C:\\bad.mp4"}[case]
         payload = archive({"valid.mp4": VIDEO, name: b"ignored"})
