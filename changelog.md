@@ -8,6 +8,7 @@ Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 g
 - The player reads the central directory first. Stored media plays from a seekable slice. Deflate streams only the selected recording into a temporary blob, with progress and cancellation on source changes.
 - Compressed recordings are limited to 1 GiB after decompression and attachments to 8 MiB each. FrameCue checks sizes and verifies checksums for Deflate and stored entries up to 8 MiB. Larger stored media skips the full checksum scan.
 - Browser tests cover large stored and Deflate recordings, ZIP64 offsets, damaged archives, rapid selection changes, offline downloads and matching captions and metadata across folders.
+- The homepage keeps Launch app on the first row and wraps navigation links on small screens. The release test opens the ZIP player from a 320-pixel viewport.
 - Local playback errors show recovery steps above the filename. Very long names stay on one line in the error panel, with the full name available on hover and in the library.
 - FrameCue suggests a shorter path when a browser reports zero bytes, returns an empty folder or cannot read an attachment. A missing attachment does not stop playback.
 - After a zero-byte playback failure, selecting one nonempty file with the same name in a different folder automatically starts that copy. An ambiguous selection leaves the current item in place.

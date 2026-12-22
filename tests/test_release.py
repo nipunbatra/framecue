@@ -109,3 +109,17 @@ def test_touch_presentation_hides_then_recovers_exit(browser, http_root):
         assert page.is_visible("header")
     finally:
         page.close()
+
+
+def test_homepage_launches_zip_player_on_small_screens(page, http_root):
+    page.goto(f"{http_root}/index.html")
+    for width in (1024, 700, 640, 390, 360, 320):
+        page.set_viewport_size({"width": width, "height": 750})
+        assert page.evaluate("""() => document.documentElement.scrollWidth <= innerWidth &&
+            [...document.querySelectorAll('header a')].every(link => {
+                const box = link.getBoundingClientRect();
+                return box.width > 0 && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+            })"""), width
+    page.locator('header a[href="app.html"]').click()
+    assert ".zip" in page.get_attribute("#fileInput", "accept").split(",")
+    assert "ZIP" in page.inner_text("#placeholder")
