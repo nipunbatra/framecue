@@ -179,8 +179,8 @@ def test_lazy_reads_and_cancel_when_switching(app):
         zipFiles.entries = async zip => {
             const files = await entries(zip);
             for (const file of files) {
-                const open = file.open;
-                file.open = options => {
+                const open = file.openZip;
+                file.openZip = options => {
                     opened.push(file.name);
                     if (file.name !== 'A.MP4') return open(options);
                     window.oldSignal = options.signal;
@@ -192,7 +192,7 @@ def test_lazy_reads_and_cancel_when_switching(app):
     }""")
     pick_zip(app, archive({**recording("A", "A"), **recording("B", "B")}))
     app.wait_for_function("window.oldSignal && mediaDownload.busy")
-    assert app.evaluate("opened") == ["A.MP4"]
+    assert sorted(app.evaluate("opened")) == ["A.JSON", "A.MP4", "A.srt"]
     app.locator("#list .item .name", has_text="B").click()
     assert_playing(app, "B")
     assert app.evaluate("oldSignal.aborted && !mediaDownload.busy")
@@ -349,3 +349,85 @@ def test_only_direct_zip_selection_opens_an_archive(app, tmp_path):
     app.set_input_files("#dirInput", folder)
     app.wait_for_function("video.currentTime>.1")
     assert app.evaluate("items.map(i=>i.name)") == ["visible"]
+
+
+def test_reopen_zip_drops_removed_metadata_and_captions(app):
+    pick_zip(app, archive(recording("lesson")))
+    assert_playing(app)
+    original = app.evaluate("video.currentSrc")
+    pick_zip(app, archive({"lesson.MP4": VIDEO}))
+    app.wait_for_function("url => video.currentSrc !== url && video.currentTime > .1", arg=original)
+    assert app.evaluate("items.length === 1 && !metaEl.textContent && !subsEl.textContent")
+
+
+def test_zip64_offsets_beyond_four_gibibytes(app):
+    # Model an unselected 4 GiB prefix without allocating or transferring it.
+    prefix = 2**32
+
+    class LargeZip(io.BytesIO):
+        def tell(self):
+            return super().tell() + prefix
+
+        def seek(self, offset, whence=0):
+            super().seek(offset if whence else offset-prefix, whence)
+            return self.tell()
+
+    raw = LargeZip()
+    with zipfile.ZipFile(raw, "w", compression=STORE) as z:
+        for name, data in recording("audio", audio=True).items():
+            z.writestr(name, data)
+        z.comment = b"x" * 65535
+    assert b"PK\x06\x06" in raw.getvalue()
+    app.evaluate("""async bytes => {
+        const body = new Blob([new Uint8Array(bytes)]);
+        const prefix = 2 ** 32;
+        const zip = {name:'big.zip', size:prefix+body.size, slice(start,end){
+            if (start < prefix) throw Error('Unexpected read of earlier members');
+            return body.slice(start-prefix,end-prefix);
+        }};
+        addRecordings(await zipFiles.entries(zip));
+    }""", list(raw.getvalue()))
+    assert_playing(app, audio=True)
+
+
+def test_failed_local_file_can_be_reopened_from_original_zip(app):
+    add_files(app, ("lesson.MP4", "video/mp4", b""))
+    app.wait_for_selector("#placeholder.error", timeout=5000)
+    assert "ZIP" in app.inner_text("#placeholder")
+    pick_zip(app, archive(recording("lesson")))
+    assert_playing(app)
+    assert app.evaluate("currentItem().dir") == "course.zip"
+
+
+def test_abort_deflate_during_real_stream_read(app):
+    pick_zip(app, archive(recording("lesson")))
+    assert_playing(app)
+    # Abort inside the first progress update. No partial blob may escape.
+    outcome = app.evaluate("""async () => {
+        const controller = new AbortController(), signal = controller.signal;
+        let at = 0;
+        try {
+            await currentItem().video.openZip({signal, onProgress(bytes){
+                at ||= bytes;
+                controller.abort();
+            }});
+            return ['unexpected success'];
+        } catch(error) { return [error.name, at]; }
+    }""")
+    assert outcome[0] == "AbortError"
+    assert 0 < outcome[1] < len(VIDEO)
+    assert_playing(app)
+
+
+def test_zip_member_labels_are_plain_text_and_do_not_cross_directories(app):
+    name = "<b>title"
+    label = "<em>Example</em>"
+    pick_zip(app, archive({
+        **recording("A/" + name, label), "B/" + name + ".JSON": '{"Topic":"wrong"}',
+        "B/" + name + ".srt": "0 --> 35\nwrong",
+    }))
+    # Subtitle markup is stripped, while JSON strings are displayed literally.
+    app.wait_for_function("""video.currentTime > .05 && subsEl.textContent === 'Example' &&
+        metaEl.textContent === 'Topic: <em>Example</em>'""", timeout=5000)
+    assert app.text_content("#list .name") == name
+    assert not app.locator("#list .name b, #meta em, #subs em").count()

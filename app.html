@@ -718,7 +718,6 @@ const mediaLibrary = (() => {
     if (audioExts.includes(ext)) return 'audio';
     return null;
   }
-  const localKey = (dir, name) => JSON.stringify([dir, name]);
   const compareItems = (a, b) => (a.dir + a.name).localeCompare(b.dir + b.name);
 
   function baseSplit(path){
@@ -736,7 +735,7 @@ const mediaLibrary = (() => {
     for (const f of fileList){
       const path = f.webkitRelativePath || f.name;
       const {dir, base, ext} = baseSplit(path);
-      const key = (f.open ? 'zip' : '') + localKey(dir, base);
+      const key = JSON.stringify([f.openZip ? 'zip' : 'local', dir, base]);
       const kind = mediaKind(ext, f.type);
       if (!kind && !sideExts.includes(ext)) continue;
       if (!groups.has(key)) groups.set(key, {dir, base, exts:Object.create(null), rank:Infinity});
@@ -757,7 +756,8 @@ const mediaLibrary = (() => {
       const meta = g.exts['json'] || g.exts['txt'] || null;
       const metaType = g.exts['json'] ? 'json' : (g.exts['txt'] ? 'txt' : null);
       if (!g.file){
-        orphans.push({ key, base: g.base, dir: g.dir, vtt, meta, metaType });
+        // Keep loose attachments inside an archive from leaking onto other recordings.
+        if (!vtt?.openZip && !meta?.openZip) orphans.push({ key, base: g.base, dir: g.dir, vtt, meta, metaType });
         continue;
       }
       videos.push({ key, name: g.base, dir: g.dir, video: g.file, audio: g.audio, vtt, meta, metaType });
@@ -787,6 +787,11 @@ const mediaLibrary = (() => {
         item.failedMpeg = false;
         item.offset = 0;
       }
+      if (source.video.openZip){
+        // Reopening an updated ZIP must not retain a removed member.
+        if (item.vtt?.openZip) item.vtt = null;
+        if (item.meta?.openZip) item.meta = item.metaType = null;
+      }
       attachSidecars(item, source);
     }
     if (orphans.length){
@@ -795,8 +800,7 @@ const mediaLibrary = (() => {
         byName.set(item.name, byName.has(item.name) ? null : item);
       }
       for (const sidecar of orphans){
-        const target = records.get(sidecar.key) ||
-          (!sidecar.key.startsWith('zip') && byName.get(sidecar.base));
+        const target = records.get(sidecar.key) || byName.get(sidecar.base);
         if (!target) continue;
         // A bare file can match by name. Two known local paths must agree.
         if (!target.type && sidecar.dir && target.dir && target.dir !== sidecar.dir) continue;
@@ -954,8 +958,10 @@ const sidecars = (() => {
       if (!file || text !== undefined) return;
       request.pending = (async () => {
         try {
-          if (file.open) request.controller = new AbortController();
-          const value = await file.text(request.controller?.signal);
+          if (file.openZip) request.controller = new AbortController();
+          const value = request.controller
+            ? await (await file.openZip({signal:request.controller.signal})).text()
+            : await file.text();
           if (request === current) apply(value, type, file);
         } catch (error){
           if (request !== current) return;
@@ -1150,6 +1156,10 @@ const zipFiles = (() => {
     return {size, packed, offset};
   }
 
+  function entryPath(bytes){
+    try { return decoder.decode(bytes).replaceAll('\\','/'); }
+    catch { throw new Error('Use UTF-8 filenames inside the ZIP or extract it first.'); }
+  }
   async function entries(zip){
     const {count, start, index} = await directory(zip);
     const files = [], names = new Set();
@@ -1160,7 +1170,7 @@ const zipFiles = (() => {
       const n = u16(index,c+28), extra = c+46+n, end = extra+u16(index,c+30);
       cursor = end+u16(index,c+32);
       check(cursor <= index.byteLength && n && n <= 4096);
-      const path = decoder.decode(new Uint8Array(index.buffer,c+46,n)).replaceAll('\\','/');
+      const path = entryPath(new Uint8Array(index.buffer,c+46,n));
       if (path.endsWith('/') || path.startsWith('__MACOSX/')) continue;
       check(!/[:\x00-\x1f]/.test(path) && path.split('/').every(s=>s && s!=='.' && s!=='..'),
         'Unsupported path inside ZIP.');
@@ -1174,9 +1184,8 @@ const zipFiles = (() => {
       const entry = {path, start, side, flags:u16(index,c+8), method:u16(index,c+10),
         crc:u32(index,c+16), ...sizes(index,c,extra,end)};
       check(entry.offset+30+entry.packed <= start);
-      const open = options => member(zip, entry, options);
-      files.push({name, size:entry.size, webkitRelativePath:zip.name+'/'+path, open,
-        text:async signal => (await open({signal})).text()});
+      files.push({name, size:entry.size, webkitRelativePath:zip.name+'/'+path,
+        openZip:options => member(zip, entry, options)});
     }
     check(cursor === index.byteLength);
     check(files.some(f=>mediaLibrary.mediaKind(mediaLibrary.baseSplit(f.name).ext)),
@@ -1197,15 +1206,10 @@ const zipFiles = (() => {
     check(typeof DecompressionStream === 'function', 'Update your browser to open compressed recordings.');
     // Limit each input chunk before decompression, then enforce the declared
     // output size before handing it to the browser's Blob storage.
-    let offset = 0, received = 0, crc = 0xffffffff;
-    const input = new ReadableStream({
-      async pull(controller){
-        signal?.throwIfAborted();
-        if (offset === data.size){ controller.close(); return; }
-        const bytes = await data.slice(offset, offset+32768).arrayBuffer();
-        check(bytes.byteLength);
-        offset += bytes.byteLength;
-        controller.enqueue(new Uint8Array(bytes));
+    let received = 0, crc = 0xffffffff;
+    const chunks = new TransformStream({
+      transform(chunk, controller){
+        for (let p=0; p<chunk.length; p+=32768) controller.enqueue(chunk.subarray(p,p+32768));
       }
     });
     const verify = new TransformStream({
@@ -1219,7 +1223,8 @@ const zipFiles = (() => {
       flush(){ check(received === entry.size && (~crc >>> 0) === entry.crc); }
     });
     try {
-      const decoded = input.pipeThrough(new DecompressionStream('deflate-raw'), {signal});
+      const decoded = data.stream().pipeThrough(chunks, {signal})
+        .pipeThrough(new DecompressionStream('deflate-raw'), {signal});
       return await new Response(decoded.pipeThrough(verify, {signal})).blob();
     } catch (error){
       signal?.throwIfAborted();
@@ -1240,7 +1245,7 @@ const zipFiles = (() => {
     const n = u16(header,26), start = e.offset+30+n+u16(header,28);
     check(n <= 4096 && start+e.packed <= e.start);
     const name = await view(zip, e.offset+30, n);
-    check(decoder.decode(name).replaceAll('\\','/') === e.path);
+    check(entryPath(name) === e.path);
     if (!(e.flags & 8)) check(u32(header,14) === e.crc);
     options.signal?.throwIfAborted();
     const data = zip.slice(start, start+e.packed);
@@ -1248,7 +1253,10 @@ const zipFiles = (() => {
     // Large stored recordings are directly seekable. Don't scan gigabytes
     // before first frame. Verify small recordings and all stored sidecars.
     check(e.size === e.packed);
-    if (data.size <= maxText) check((~checksum(new Uint8Array(await data.arrayBuffer())) >>> 0) === e.crc);
+    if (data.size <= maxText){
+      const crc = checksum(new Uint8Array(await data.arrayBuffer()));
+      check((~crc >>> 0) === e.crc);
+    }
     return data;
   }
   return {entries};
@@ -1399,7 +1407,7 @@ function setLoadStatus(message='', progress=null, kind=''){
 }
 
 /* ---------- media library view ---------- */
-const retryPath = 'Try a shorter folder path or filename, or open the original ZIP with Pick files.';
+const retryPath = 'Try a shorter folder path or filename, or choose the ZIP directly.';
 function reportEmptyFolder(){
   const message = 'The browser found no files in this folder. ' + retryPath;
   if (currentItem()) showNotice(message, 6000);
@@ -1418,9 +1426,9 @@ const archiveRead = transfers.task();
 function addFiles(fileList){
   archiveRead.cancel();
   const directZip = f => /\.zip$/i.test(f.name) && (!f.webkitRelativePath || f.webkitRelativePath === f.name);
-  const files = Array.from(fileList);
-  if (!files.some(directZip)) return addRecordings(files);
-  return openArchives(files.filter(directZip), files.filter(f => !directZip(f)));
+  const archives = [], files = [];
+  for (const file of fileList) (directZip(file) ? archives : files).push(file);
+  return archives.length ? openArchives(archives, files) : addRecordings(files);
 }
 async function openArchives(archives, files){
   const signal = archiveRead.start();
@@ -1428,7 +1436,7 @@ async function openArchives(archives, files){
     for (const zip of archives){
       files.push(...await zipFiles.entries(zip));
       if (signal.aborted || activeDialog()) return;
-      if (files.length > 10000) throw new Error('Select fewer than 10,000 entries at a time.');
+      if (files.length > 10000) throw new Error('Select at most 10,000 files at a time.');
     }
     addRecordings(files);
   } catch (error){
@@ -1484,7 +1492,7 @@ function recordingTags(it){
   if (it.type === 'gdrive') addTag('drive', 'drive');
   if (it.type === 'gdrive-auth') addTag('drive', 'my drive');
   if (it.type === 'remote') addTag('remote', 'web');
-  if (it.video?.open) addTag('zip', 'zip');
+  if (it.video?.openZip) addTag('zip', 'zip');
   if (it.audio){
     const format = it.video ? mediaLibrary.baseSplit(it.video.name).ext : it.format;
     addTag('audio', '♪ ' + (format || 'audio'));
@@ -1616,7 +1624,7 @@ function updateClockVisibility(){
 function attachmentFailed(kind, error, file){
   // A zero-byte recording already has its own recovery message.
   if (currentItem()?.video?.size === 0) return;
-  showNotice('Could not read ' + kind + '. ' + (file.open ? error.message : retryPath), 6000);
+  showNotice('Could not read ' + kind + '. ' + (file.openZip ? error.message : retryPath), 6000);
 }
 const readCaptions = sidecars.sidecarReader(text => {
   cues = text ? sidecars.parseVTT(text) : [];
@@ -1658,7 +1666,7 @@ function playHtmlSource(url){
   video.play().catch(()=>{});
 }
 async function prepareMedia(it){
-  const archived = it.video?.open;
+  const openZip = it.video?.openZip;
   const privateDrive = it.type === 'gdrive-auth';
   if (privateDrive && !hasGoogleToken()){
     setPlaceholder('Google Drive access has expired. Open the menu and reconnect Drive to load this private file.', 'error');
@@ -1667,7 +1675,7 @@ async function prepareMedia(it){
   }
   const signal = mediaDownload.start();
   const token = privateDrive ? googleAccessToken : null;
-  const label = archived ? 'Opening recording from ZIP' : privateDrive ? 'Buffering private Drive file' : 'Buffering remote media';
+  const label = openZip ? 'Opening recording from ZIP' : privateDrive ? 'Buffering private Drive file' : 'Buffering remote media';
   let nextUpdate = 0;
   setLoadStatus(label + '…');
   try {
@@ -1683,16 +1691,17 @@ async function prepareMedia(it){
         setLoadStatus(`${label}… ${total ? amount + '%' : mediaLibrary.formatBytes(received)}`, amount);
       },
     };
-    const blob = await (archived ? archived(options) : privateDrive
-      ? driveFiles.download(it.driveId, token, options)
-      : transfers.buffer(it.mediaUrl, options));
+    let blob;
+    if (openZip) blob = await openZip(options);
+    else if (privateDrive) blob = await driveFiles.download(it.driveId, token, options);
+    else blob = await transfers.buffer(it.mediaUrl, options);
     if (signal.aborted || it !== currentItem()) return;
     curObjUrl = URL.createObjectURL(blob);
-    setLoadStatus(archived ? 'Starting playback…' : `Buffered ${mediaLibrary.formatBytes(blob.size)}. Starting playback…`, 100);
+    setLoadStatus(openZip ? 'Starting playback…' : `Buffered ${mediaLibrary.formatBytes(blob.size)}. Starting playback…`, 100);
     playHtmlSource(curObjUrl);
   } catch(e){
     if (signal.aborted || it !== currentItem()) return;
-    if (archived){
+    if (openZip){
       setLoadStatus();
       setPlaceholder('Could not play this ZIP recording. ' + e.message, 'error');
       return;
@@ -1732,7 +1741,7 @@ async function load(i){
   else {
     stopYouTube();
     video.preload = 'auto';
-    if (it.video?.open || it.type === 'gdrive-auth' || it.buffer) prepareMedia(it);
+    if (it.video?.openZip || it.type === 'gdrive-auth' || it.buffer) prepareMedia(it);
     else if (it.mediaUrl){
       setLoadStatus(it.type === 'gdrive' ? 'Connecting to Google Drive…' : 'Loading remote media…');
       playHtmlSource(it.mediaUrl);

@@ -26,7 +26,7 @@ https://github.com/nipunbatra/framecue/raw/main/demo/demo-lecture.mp4
 
 ## Features
 
-- **Auto-matched files** — pick a folder; each recording finds its same-named `.vtt`/`.srt` subtitles and `.json`/`.txt` metadata.
+- **Auto-matched files** — open a folder or ZIP and each recording finds its same-named `.vtt`/`.srt` subtitles and `.json`/`.txt` metadata.
 - **Local and linked media** — play local files, YouTube links, public or privately selected Google Drive files, and direct HTTP(S) media URLs.
 - **Safer remote playback** — stream with browser preloading, or explicitly buffer the full remote file in memory before playback; blocked full-buffer requests fall back to streaming.
 - **Constant metadata overlay** — title, date, or any fields stay on screen for the whole clip.
@@ -37,6 +37,18 @@ https://github.com/nipunbatra/framecue/raw/main/demo/demo-lecture.mp4
 - **Local-file privacy** — selected files stay in your browser and are never uploaded. Linked videos naturally connect to their source host.
 
 ## Usage
+
+### Play a ZIP without extracting it
+
+Choose **Pick files** and select the downloaded ZIP, or drop the ZIP onto the player. Pick a recording in the library. Captions and metadata match by folder and base name inside the ZIP. This works offline and keeps the archive on your device. Selecting a folder leaves any ZIP backups inside it unopened.
+
+On Windows, only the ZIP itself needs a path the browser can read. If necessary, save it directly in Downloads. The paths inside it can exceed 260 characters.
+
+- FrameCue reads the directory first and opens only the selected recording and its attachments. For large videos, use **Store** when making the ZIP. Stored media is seekable directly in the archive. For files over 8 MiB the player skips the full checksum scan so playback can start immediately.
+- **Deflate** recordings decompress into a temporary browser blob before playback. The limit is 1 GiB per decompressed recording. Switching recordings cancels the previous read. Each attachment is limited to 8 MiB.
+- Use a single unencrypted ZIP or ZIP64 archive with UTF-8 names, up to 10,000 entries and an 8 MiB directory. Extract encrypted, split or unsupported archives locally. ZIPs inside ZIPs stay unopened.
+
+### Local audio and video
 
 **Audio recordings** work with the same subtitles, metadata and timecode as video. Choose files, drop a folder, paste a direct link or browse Drive. Presentation mode hides the audio filename. In a folder, a matching video takes priority over audio.
 
@@ -131,7 +143,7 @@ Then:
 
 > Playback uses the browser's codecs — **MP4 (H.264)** and **WebM** are safe. `.mkv`/`.avi` may not decode in Chrome.
 
-**If a recording shows as empty on Windows**, move it and its attachments to a short folder such as `C:\Media\02-05\` and select them again. For ZIP downloads, extract into that short folder first. If needed, shorten all the filenames together, keeping the same base name for the recording, captions and metadata. Periods inside a title are fine. If File Explorer also shows zero bytes after extraction, download the individual recording again.
+**If a recording shows as empty on Windows**, open the original ZIP directly with **Pick files**. For loose files, move the recording and its attachments to a short folder such as `C:\Media\02-05\` and select them again. If needed, shorten all the filenames together, keeping the same base name for the recording, captions and metadata. Periods inside a title are fine. If File Explorer also shows zero bytes after extraction, download the individual recording again.
 
 In our Windows Chrome and Edge tests, a file with a 259-character full path was readable. At 260 characters the browser reported zero bytes for the same recording. This can affect just one attachment because `.json` adds one more character than `.mp4`. Some folders can appear empty in the picker. The exact limit may vary.
 
@@ -194,7 +206,7 @@ uv run --with-requirements requirements-dev.txt pytest tests/ -q --live   # + re
 
 For WebKit, first run `uv run --with-requirements requirements-dev.txt playwright install webkit`. The full media suite needs a browser and system with the demo codecs installed. The optional live YouTube test uses Google Chrome.
 
-Run `uv run --with-requirements requirements-dev.txt pytest tests/test_local_paths.py -q` to check local file and folder selection. The tests create temporary recordings from the bundled demo and exercise both the standalone HTML and the served app. Windows CI runs path, playback and library tests separately in Chrome and Edge alongside the full Linux suite. To require a specific browser, add `--chromium-channel chrome` or `--chromium-channel msedge`.
+Run `uv run --with-requirements requirements-dev.txt pytest tests/test_local_paths.py tests/test_zip.py -q` to check local files, folders and archives. The tests create temporary recordings from the bundled demo, including a stored ZIP over 260 MiB. Windows CI runs ZIP, path, playback and library tests separately in Chrome and Edge alongside the full Linux suite. To require a specific browser, add `--chromium-channel chrome` or `--chromium-channel msedge`.
 
 After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the published HTML and Markdown files byte for byte, plays local audio at phone width and seeks through the hosted demo. Use `pytest tests/ -q --deployed` in the same environment to exercise all HTTP tests and long-path imports against Pages. Isolated scripts and standalone file checks still run from the checkout. To repeat the Linux and Windows jobs against Pages, run `gh workflow run test.yml --ref main -f deployed=true` after the deployment finishes.
 
@@ -209,10 +221,11 @@ Edit `app.html` directly. The named script blocks run in order and the file need
 | `media-library` | Recognize file formats, parse links, match attachments and merge recordings. Preserve the current record by object identity across sorting. |
 | `sidecars` | Parse and index captions, format time and metadata, and manage independent file reads. Only the latest read for a given attachment may update the display. |
 | `transfers` | Own the request lifecycle, inactivity timer, shared response reader, byte limits and cancellation. |
+| `zip-files` | Index local ZIP and ZIP64 directories, check entry bounds and read selected files on demand. |
 | `drive-files` | Validate Drive rows, follow bounded pagination and construct authenticated requests from file IDs. |
 | `player` | Own UI state, sign-in, playback, streaming fallback and the visible controls. |
 
-Keep the first four blocks independent of the UI. The parser and transfer tests run their exact contents in a blank browser page. Each folder listing and each media download has its own cancellation signal. Check it before changing the UI after an asynchronous operation. Only the Drive module constructs bearer headers.
+Keep all blocks except `player` independent of the UI. The parser and transfer tests run their exact contents in a blank browser page. Each folder listing and each media download has its own cancellation signal. Check it before changing the UI after an asynchronous operation. Only the Drive module constructs bearer headers.
 
 Use native playback events for clock updates and paused seeks. Only active captions during playback need animation frames. The YouTube iframe lacks a time-update event, so a visible overlay also checks for seeks every 250 ms when the frame loop is off.
 
