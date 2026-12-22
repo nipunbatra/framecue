@@ -25,10 +25,12 @@ jobs:
             suite: tests/
           - os: windows-latest
             check: windows-local-paths
-            suite: tests/test_local_paths.py tests/test_local.py tests/test_library.py --chromium-channel chrome
+            suite: &windows-suite tests/test_zip.py tests/test_local_paths.py tests/test_local.py tests/test_library.py
+            channel: --chromium-channel chrome
           - os: windows-latest
             check: windows-edge-paths
-            suite: tests/test_local_paths.py tests/test_local.py tests/test_library.py --chromium-channel msedge
+            suite: *windows-suite
+            channel: --chromium-channel msedge
     name: ${{ matrix.check }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -36,4 +38,4 @@ jobs:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v8.3.2
       - name: Run browser suite
-        run: uv run --with-requirements requirements-dev.txt pytest ${{ matrix.suite }} -q ${{ inputs.deployed && '--deployed' || '' }}
+        run: uv run --with-requirements requirements-dev.txt pytest ${{ matrix.suite }} ${{ matrix.channel }} -q ${{ inputs.deployed && '--deployed' || '' }}
