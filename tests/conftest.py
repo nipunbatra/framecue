@@ -27,6 +27,8 @@ def pytest_addoption(parser):
                      help="run HTTP-based tests against the published GitHub Pages site")
     parser.addoption("--webkit", action="store_true", default=False,
                      help="use Playwright WebKit instead of Chromium")
+    parser.addoption("--chromium-channel", choices=("chrome", "msedge"),
+                     help="require the named browser instead of falling back to another one")
     parser.addoption("--live", action="store_true", default=False,
                      help="also run tests that hit the real YouTube embed over the network")
 
@@ -71,9 +73,16 @@ def playwright():
 
 @pytest.fixture(scope="session")
 def browser(playwright, request):
+    channel = request.config.getoption("--chromium-channel")
     if request.config.getoption("--webkit"):
+        if channel:
+            raise pytest.UsageError("--webkit and --chromium-channel are mutually exclusive")
         with playwright.webkit.launch() as webkit:
             yield webkit
+        return
+    if channel:
+        with playwright.chromium.launch(channel=channel, headless=True, args=BROWSER_ARGS) as browser:
+            yield browser
         return
     last = None
     for kwargs in (

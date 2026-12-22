@@ -19,7 +19,10 @@ jobs:
             suite: tests/
           - os: windows-latest
             check: windows-local-paths
-            suite: tests/test_local_paths.py
+            suite: tests/test_local_paths.py tests/test_local.py tests/test_library.py --chromium-channel chrome
+          - os: windows-latest
+            check: windows-edge-paths
+            suite: tests/test_local_paths.py --chromium-channel msedge
     name: ${{ matrix.check }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15

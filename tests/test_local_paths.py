@@ -26,6 +26,23 @@ def write_recording(folder, stem, label="Example"):
     return video, captions, metadata
 
 
+def check_selection(page, picker, root, files):
+    # Inspect the browser's File API before FrameCue clears the input. This
+    # distinguishes OS/browser read failures from indexing or decoder errors.
+    page.evaluate("""picker => document.getElementById(picker).addEventListener('change', e => {
+        window.selectedFiles = [...e.target.files];
+    }, {once:true, capture:true})""", picker)
+    page.set_input_files("#" + picker, root if picker == "dirInput" else list(files))
+    expected = {f.suffix: f.stat().st_size for f in files}
+    actual = page.evaluate("""async () => Promise.all((window.selectedFiles || []).map(async f => {
+        const ext = f.name.slice(f.name.lastIndexOf('.'));
+        try { return [ext, f.size, (await f.arrayBuffer()).byteLength]; }
+        catch (err) { return [ext, f.size, err.name]; }
+    }))""")
+    assert sorted(actual) == sorted([ext, size, size] for ext, size in expected.items()), (
+        f"Disk path length {len(str(files[0]))}, disk bytes {expected}, browser size and read {actual}")
+
+
 def assert_playing(page, stem, label="Example"):
     page.wait_for_function("""label => !video.paused && video.currentTime > .1 &&
         video.videoWidth > 0 && subsEl.textContent === label &&
@@ -46,7 +63,7 @@ def test_long_paths_play_with_matching_attachments(page, tmp_path, picker, folde
     files = write_recording(root.joinpath(*folders), stem)
     assert len(files[0].relative_to(tmp_path).as_posix()) > 260
     page.goto((REPO / "app.html").as_uri())
-    page.set_input_files("#" + picker, root if picker == "dirInput" else list(files))
+    check_selection(page, picker, root, files)
     assert_playing(page, stem)
     assert page.locator("#list .item").count() == 1
     assert page.evaluate("currentItem().video.size") == files[0].stat().st_size
@@ -96,3 +113,49 @@ def test_error_for_unbroken_filename_fits_player(app, tmp_path, width, height):
             box.left >= stage.left - 1 &&
             box.right <= stage.right + 1 && box.top >= stage.top - 1 && box.bottom <= stage.bottom + 1;
     }""")
+
+
+def test_retry_from_shorter_folder_plays_the_selected_copy(app, tmp_path):
+    original = tmp_path / "Series.with.a.long.title"
+    video, *_ = write_recording(original, "Lesson.02.05", "Old")
+    video.write_bytes(b"")
+    app.set_input_files("#dirInput", original)
+    app.wait_for_selector("#placeholder.error", timeout=5000)
+
+    short = tmp_path / "02-05"
+    write_recording(short, "Lesson.02.05", "New")
+    app.set_input_files("#dirInput", short)
+    assert app.evaluate("currentItem().dir") == short.name
+    assert_playing(app, "Lesson.02.05", "New")
+
+
+@pytest.mark.parametrize("state", ["playing", "ambiguous", "unrelated"])
+def test_folder_retry_never_hijacks_a_good_or_ambiguous_selection(app, tmp_path, state):
+    original = tmp_path / "Original"
+    video, *_ = write_recording(original, "Lesson.02.05", "Old")
+    if state != "playing":
+        video.write_bytes(b"")
+    app.set_input_files("#dirInput", original)
+    if state == "playing":
+        assert_playing(app, "Lesson.02.05", "Old")
+    else:
+        app.wait_for_selector("#placeholder.error", timeout=5000)
+    new = tmp_path / "New"
+    write_recording(new / "One", "Other" if state == "unrelated" else "Lesson.02.05")
+    if state == "ambiguous":
+        write_recording(new / "Two", "Lesson.02.05")
+    app.set_input_files("#dirInput", new)
+    assert app.evaluate("currentItem().dir") == original.name
+    assert app.is_visible("#placeholder.error") == (state != "playing")
+
+
+@pytest.mark.parametrize("length", [259, 260, 261])
+def test_at_path_length_boundary(app, tmp_path, length):
+    stem = "Part.02.05"
+    # Count the complete path. The matching .JSON path is one character longer.
+    remaining = length - len(str(tmp_path / (stem + ".MP4"))) - 1
+    folder = tmp_path / ("a" * remaining)
+    files = write_recording(folder, stem)
+    assert len(str(files[0])) == length
+    check_selection(app, "fileInput", folder, files)
+    assert_playing(app, stem)

@@ -1234,6 +1234,14 @@ function updateLibrary(next, selected, play){
 function addFiles(fileList){
   const active = currentItem(), previousFile = active?.video;
   const { videos } = mediaLibrary.indexFiles(fileList, items);
+  // Moving a file to a shorter folder changes its library key. Only retry
+  // a failed zero-byte selection if this pick contains one clear match.
+  if (video.error && previousFile?.size === 0 && active.video === previousFile){
+    const picked = new Set(fileList);
+    const matches = videos.filter(it => picked.has(it.video) &&
+      it.video.name === previousFile.name && it.video.size > 0);
+    if (matches.length === 1) return updateLibrary(videos, matches[0], true);
+  }
   updateLibrary(videos, active, active?.video !== previousFile);
   if (!items.length && fileList.length){
     alert('No playable videos or audio found. Pick a media file such as MP4, MPEG, M4A, AAC or MP3 (or a folder containing them). ' +
