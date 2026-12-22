@@ -38,6 +38,15 @@
 <!-- Generated from changelog.md by scripts/changelog.py -->
 <h1>FrameCue changelog</h1>
 <p>Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 group changes by day from the Git history.</p>
+<section id="v2026.12.22">
+  <div><a href="#v2026.12.22">v2026.12.22</a>
+    <time datetime="2026-12-22">22 December 2026</time></div>
+  <div><h2>Long local paths and playback errors</h2><ul>
+    <li>Local playback errors show recovery steps above the filename. Very long names stay on one line in the error panel, with the full name available on hover and in the library.</li>
+    <li>When the browser reports zero bytes, FrameCue suggests trying a shorter folder path before downloading another copy.</li>
+    <li>Added tests for long filenames, repeated titles, nested folders, multiple dots, Unicode, matching captions and metadata, and recovery after replacing an empty file. The path tests also run on a Windows CI job.</li>
+  </ul></div>
+</section>
 <section id="v2026.12.21">
   <div><a href="#v2026.12.21">v2026.12.21</a>
     <time datetime="2026-12-21">21 December 2026</time></div>

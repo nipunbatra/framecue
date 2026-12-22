@@ -2,6 +2,12 @@
 
 Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 group changes by day from the Git history.
 
+## v2026.12.22 — Long local paths and playback errors
+
+- Local playback errors show recovery steps above the filename. Very long names stay on one line in the error panel, with the full name available on hover and in the library.
+- When the browser reports zero bytes, FrameCue suggests trying a shorter folder path before downloading another copy.
+- Added tests for long filenames, repeated titles, nested folders, multiple dots, Unicode, matching captions and metadata, and recovery after replacing an empty file. The path tests also run on a Windows CI job.
+
 ## v2026.12.21 — Presentation controls and timecode
 
 - Exit hides after 2.5 seconds of inactivity during playback. Moving the pointer, tapping the player or pausing restores it. Keyboard focus keeps the button visible.

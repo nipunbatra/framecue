@@ -131,6 +131,8 @@ Then:
 
 > Playback uses the browser's codecs — **MP4 (H.264)** and **WebM** are safe. `.mkv`/`.avi` may not decode in Chrome.
 
+**If a recording shows as empty on Windows**, try moving its folder closer to the drive root, such as `C:\Media\02-05\`, and select the file again. For ZIP downloads, extract into that short folder first. Keep the same base name for the recording, captions and metadata. Periods inside a title are fine. If the extracted file is still zero bytes, download the individual recording again.
+
 ## Adjust subtitles during playback
 
 Use **Menu → Overlay controls** or press `z` to show captions earlier and `x` to show them later. Each step shifts the captions by 0.25 seconds, up to one minute either way. Press `0` to reset. The adjustment stays with the recording while you switch clips. Replacing the recording or subtitle file, or reloading the page, clears it. The original files and player clock stay unchanged.
@@ -189,6 +191,8 @@ uv run --with-requirements requirements-dev.txt pytest tests/ -q --live   # + re
 ```
 
 For WebKit, first run `uv run --with-requirements requirements-dev.txt playwright install webkit`. The full media suite needs a browser and system with the demo codecs installed. The optional live YouTube test uses Google Chrome.
+
+Run `uv run --with-requirements requirements-dev.txt pytest tests/test_local_paths.py -q` to check local file and folder selection. The tests create temporary recordings from the bundled demo and exercise both the standalone HTML and the served app. CI runs this subset on Windows alongside the full Linux suite.
 
 After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the published HTML and Markdown files byte for byte, plays local audio at phone width and seeks through the hosted demo. Use `pytest tests/ -q --deployed` in the same environment to exercise all HTTP tests against Pages. Isolated scripts and file-based tests still run from the checkout.
 
