@@ -25,7 +25,9 @@ jobs:
             suite: tests/
           - os: windows-latest
             check: windows-local-paths
-            suite: &windows-suite tests/test_zip.py tests/test_local_paths.py tests/test_local.py tests/test_library.py
+            suite: &windows-suite >-
+              tests/test_zip.py tests/test_local_paths.py tests/test_local.py
+              tests/test_library.py tests/test_transfers.py tests/test_remote.py
             channel: --chromium-channel chrome
           - os: windows-latest
             check: windows-edge-paths

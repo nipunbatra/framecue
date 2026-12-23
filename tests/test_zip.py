@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO, SITE, add_files, demo_file
+from conftest import REPO, SITE, add_files, demo_file, load_modules
 
 
 VIDEO = Path(demo_file("demo-lecture.mp4")).read_bytes()
@@ -176,43 +176,47 @@ def test_lazy_reads_and_cancel_when_switching(app):
     app.evaluate("""() => {
         const entries = zipFiles.entries;
         window.opened = [];
-        zipFiles.entries = async zip => {
-            const files = await entries(zip);
+        window.pending = [];
+        zipFiles.entries = async (...args) => {
+            const files = await entries(...args);
             for (const file of files) {
                 const open = file.openZip;
                 file.openZip = options => {
                     opened.push(file.name);
-                    if (file.name !== 'A.MP4') return open(options);
-                    window.oldSignal = options.signal;
-                    return new Promise(resolve => window.finishRead = resolve);
+                    if (!file.name.startsWith('A.')) return open(options);
+                    return new Promise(resolve => pending.push({signal:options.signal, resolve}));
                 };
             }
             return files;
         };
     }""")
     pick_zip(app, archive({**recording("A", "A"), **recording("B", "B")}))
-    app.wait_for_function("window.oldSignal && mediaDownload.busy")
+    app.wait_for_function("pending.length === 3 && mediaDownload.busy")
     assert sorted(app.evaluate("opened")) == ["A.JSON", "A.MP4", "A.srt"]
     app.locator("#list .item .name", has_text="B").click()
     assert_playing(app, "B")
-    assert app.evaluate("oldSignal.aborted && !mediaDownload.busy")
+    assert app.evaluate("pending.every(read => read.signal.aborted) && !mediaDownload.busy")
     url = app.evaluate("video.currentSrc")
-    app.evaluate("finishRead(new Blob(['broken']))")
+    app.evaluate("pending.forEach(read => read.resolve(new Blob(['broken'])))")
     assert_playing(app, "B")
     assert app.evaluate("video.currentSrc") == url
 
 
-def test_large_stored_video_uses_slice_without_reading_whole_member(app, tmp_path):
-    # A real on-disk seekable clip, padded with a valid MP4 free-space box.
-    path = tmp_path / "stored.zip"
+def write_large_zip(path, method, mib):
+    """Pad a real seekable recording with a valid MP4 free-space box."""
     block = bytes(1024**2)
-    count = 260
-    with zipfile.ZipFile(path, "w", compression=STORE) as z:
+    level = 1 if method == DEFLATE else None
+    with zipfile.ZipFile(path, "w", compression=method, compresslevel=level) as z:
         with z.open("clip.mp4", "w") as entry:
             entry.write(VIDEO)
-            entry.write(struct.pack(">I4s", count * len(block) + 8, b"free"))
-            for _ in range(count):
+            entry.write(struct.pack(">I4s", mib * len(block) + 8, b"free"))
+            for _ in range(mib):
                 entry.write(block)
+
+
+def test_large_stored_video_uses_slice_without_reading_whole_member(app, tmp_path):
+    path = tmp_path / "stored.zip"
+    write_large_zip(path, STORE, 260)
     app.evaluate("""() => {
         const read = Blob.prototype.arrayBuffer;
         window.readBytes = 0;
@@ -232,13 +236,7 @@ def test_large_stored_video_uses_slice_without_reading_whole_member(app, tmp_pat
 
 def test_deflate_over_preview_limit_and_progress(app, tmp_path):
     path = tmp_path / "large.zip"
-    block = bytes(1024**2)
-    with zipfile.ZipFile(path, "w", compression=DEFLATE, compresslevel=1) as z:
-        with z.open("clip.mp4", "w") as entry:
-            entry.write(VIDEO)
-            entry.write(struct.pack(">I4s", 257*len(block)+8, b"free"))
-            for _ in range(257):
-                entry.write(block)
+    write_large_zip(path, DEFLATE, 257)
     app.evaluate("""() => {
         window.updates = [];
         const render = setLoadStatus;
@@ -302,7 +300,7 @@ def test_bad_directory_never_adds_partial_results(app, case, expected):
     pick_zip(app, payload)
     app.wait_for_selector("#placeholder.error", timeout=4000)
     assert expected in app.inner_text("#placeholder")
-    assert app.evaluate("!items.length && !archiveRead.busy && !video.currentSrc")
+    assert app.evaluate("!items.length && !localRead.busy && !video.currentSrc")
 
 
 @pytest.mark.parametrize("case,expected", [
@@ -320,7 +318,8 @@ def test_bad_entry_does_not_block_other_recordings(app, case, expected):
     elif case == "size":
         data = patch_zip(data, "central", 24, 1024**3+1)
     elif case == "expanded":
-        data = patch_zip(data, "central", 24, 1)
+        # Both headers lie about output size, forcing the stream guard to catch it.
+        data = patch_zip(patch_zip(data, "central", 24, 1), "local", 22, 1)
     elif case.endswith("-crc"):
         data = patch_zip(patch_zip(data, "central", 16, 12), "local", 14, 12)
     elif case == "invalid-header":
@@ -437,3 +436,97 @@ def test_zip_member_labels_are_plain_text_and_do_not_cross_directories(app):
         metaEl.textContent === 'Topic: <em>Example</em>'""", timeout=5000)
     assert app.text_content("#list .name") == name
     assert not app.locator("#list .name b, #meta em, #subs em").count()
+
+
+def test_mixed_selection_keeps_valid_files_and_names_failed_archive(app):
+    add_files(app, ("bad.zip", "application/zip", b"broken"),
+              ("other.mp3", "audio/mpeg", TONE),
+              ("good.zip", "application/zip", archive(recording("lesson"))))
+    app.wait_for_function("!localRead.busy")
+    assert sorted(app.evaluate("items.map(i => i.name)")) == ["lesson", "other"]
+    assert "bad.zip" in app.inner_text("#playNotice")
+    app.locator("#list .name", has_text="lesson").click()
+    assert_playing(app)
+
+
+@pytest.mark.parametrize("loose_first", [True, False])
+def test_zip_limit_is_independent_of_loose_file_order(app, loose_first):
+    # Exercise the combined ZIP limit without constructing 10,000 controls.
+    app.evaluate("zipFiles.maxEntries = 3")
+    files = [(name + ".zip", "application/zip", archive(recording(name, audio=True)))
+             for name in ("first", "second")]
+    files.insert(0 if loose_first else len(files), ("loose.mp3", "audio/mpeg", TONE))
+    add_files(app, *files)
+    app.wait_for_function("!localRead.busy")
+    assert sorted(app.evaluate("items.map(i => i.name)")) == ["first", "loose"]
+    assert "second.zip" in app.inner_text("#playNotice")
+    assert_playing(app, audio=True)
+
+
+def test_full_zip_directory_keeps_thousands_of_identical_basenames_separate(page, tmp_path):
+    path = tmp_path / "series.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        for index in range(2500):
+            stem = "long folder/" * 24 + f"{index:04d}/clip"
+            for ext in ("mp3", "srt", "txt", "json"):
+                z.writestr(f"{stem}.{ext}", str(index))
+    page.set_content('<input type="file">')
+    load_modules(page, "media-library", "transfers", "zip-files", "local-files")
+    page.set_input_files("input", path)
+    result = page.evaluate("""async () => {
+        const files = [...document.querySelector('input').files];
+        const {selected, failures} = await localFiles.collect(files, [], new AbortController().signal);
+        const {videos} = mediaLibrary.indexFiles(selected);
+        const matched = videos.every(({video, vtt, meta, metaType}, i) =>
+            metaType === 'json' && [video, vtt, meta].every(file =>
+                file.webkitRelativePath.includes('/'+String(i).padStart(4,'0')+'/clip.')));
+        return [failures, selected.length, videos.length, matched, await videos.at(-1).meta.text()];
+    }""")
+    assert result == [[], 10_000, 2500, True, "2499"]
+
+
+def test_updated_archive_replaces_its_snapshot_including_removed_tracks(app):
+    pick_zip(app, archive({**recording("A"), **recording("B")}))
+    assert_playing(app)
+    app.set_input_files("#fileInput", demo_file("demo-lecture.mp4"))
+    pick_zip(app, archive(recording("C", "New")))
+    app.wait_for_function("items.some(i => i.name === 'C')")
+    assert sorted(app.evaluate("items.map(i => i.name)")) == ["C", "demo-lecture"]
+    assert_playing(app, "New")
+
+
+def test_zip_video_replaced_by_audio_does_not_reuse_old_video(app):
+    pick_zip(app, archive(recording("Talk")))
+    assert_playing(app)
+    pick_zip(app, archive(recording("Talk", "Audio", audio=True)))
+    app.wait_for_function("metaEl.textContent.includes('Audio')")
+    assert app.evaluate("currentItem().video.name") == "Talk.mp3"
+    assert_playing(app, "Audio", audio=True)
+
+
+def test_two_archives_with_same_filename_keep_corresponding_attachments(app):
+    add_files(app, *[("course.zip", "application/zip", archive(recording("A", label)))
+                     for label in ["First", "Second"]])
+    app.wait_for_function("!localRead.busy")
+    assert app.locator("#list .item").count() == 2
+    for directory, label in (("course.zip", "First"), ("course.zip (2)", "Second")):
+        app.get_by_text(directory, exact=True).click()
+        assert_playing(app, label)
+
+
+@pytest.mark.parametrize("field", [18, 22], ids=["packed", "unpacked"])
+@pytest.mark.parametrize("zip64", [False, True], ids=["zip", "zip64"])
+def test_zip_local_sizes_must_agree_with_the_directory(app, monkeypatch, field, zip64):
+    if zip64:
+        monkeypatch.setattr(zipfile, "ZIP64_LIMIT", 1)
+    data = archive(recording("clip"), STORE)
+    if zip64:
+        # The ZIP64 extra field stores unpacked size before packed size.
+        start = 30 + len("clip.MP4")
+        assert data[start:start+4] == struct.pack("<HH", 1, 16)
+        field = start + 4 + (8 if field == 18 else 0)
+    data = patch_zip(data, "local", field, 1, width=8 if zip64 else 4)
+    pick_zip(app, data)
+    app.wait_for_function("video.currentTime > .05 || placeholder.classList.contains('error')")
+    assert app.is_visible("#placeholder.error")
+    assert not app.evaluate("video.currentSrc")
