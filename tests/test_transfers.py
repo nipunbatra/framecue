@@ -2,7 +2,7 @@
 
 import pytest
 
-from conftest import load_modules
+from conftest import download_player, load_modules
 
 
 @pytest.fixture
@@ -53,12 +53,12 @@ def test_incomplete_or_non_media_payload_is_rejected(transport, body, headers, s
     assert message in result
 
 
-def test_html_download_never_clears_playback_status(app):
-    app.clock.install()
-    with app.expect_download():
-        app.evaluate("downloadRawHtml()")
+def test_html_download_never_clears_playback_status(app, tmp_path):
+    # Exercise native saving on a real clock, including expiry of its UI notice.
     app.evaluate("setLoadStatus('Playback failed', null, 'error')")
-    app.clock.fast_forward(2_000)
+    download_player(app, tmp_path / "framecue.html")
+    assert app.text_content("#playNotice") == "Raw HTML downloaded."
+    app.locator("#playNotice").wait_for(state="hidden", timeout=5000)
     assert app.is_visible("#loadStatus")
     assert app.inner_text("#loadText") == "Playback failed"
 

@@ -136,6 +136,19 @@ def demo_file(name):
     return str(REPO / "demo" / name)
 
 
+def download_player(page, destination):
+    """Use the menu and wait for the actual standalone file to finish saving."""
+    page.click("#menuToggle")
+    with page.expect_download() as result:
+        page.click("#downloadHtml")
+    download = result.value
+    assert download.suggested_filename == "framecue.html"
+    download.save_as(destination)
+    html = destination.read_text(encoding="utf-8")
+    assert html == (REPO / "app.html").read_text(encoding="utf-8")
+    return html
+
+
 def fulfill_demo(route):
     route.fulfill(
         path=demo_file("demo-lecture.mp4"),

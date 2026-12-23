@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO, SITE, add_files, demo_file, load_modules
+from conftest import REPO, SITE, add_files, demo_file, download_player, load_modules
 
 
 VIDEO = Path(demo_file("demo-lecture.mp4")).read_bytes()
@@ -56,12 +56,8 @@ def test_long_paths_and_seeking(page, http_root, tmp_path, method, offline):
         path = REPO / "app.html"
         if http_root == SITE:
             page.goto(f"{http_root}/app.html")
-            page.click("#menuToggle")
-            with page.expect_download() as result:
-                page.click("#downloadHtml")
             path = tmp_path / "framecue.html"
-            result.value.save_as(path)
-            assert path.read_text(encoding="utf-8") == (REPO / "app.html").read_text(encoding="utf-8")
+            download_player(page, path)
         page.goto(path.as_uri())
     requests, errors = [], []
     page.on("request", lambda r: requests.append(r.url) if r.url.startswith("http") else None)
