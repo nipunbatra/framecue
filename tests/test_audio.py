@@ -141,7 +141,7 @@ def test_directory_drop_drains_batches_and_skips_unreadable_files(app):
         const folder = (name, batches) => ({isDirectory:true, name,
             createReader:()=>({readEntries:cb=>cb(batches.shift() || [])})});
         const out = [];
-        await readEntries([folder('root', [
+        await localFiles.readEntries([folder('root', [
             Array.from({length:100}, (_,i)=>file(i+'.m4a')),
             [file(''), folder('sub', [[file('more.aac'), file('more.vtt')]])]
         ])], out);

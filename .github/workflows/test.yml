@@ -25,7 +25,9 @@ jobs:
             suite: tests/
           - os: windows-latest
             check: windows-local-paths
-            suite: &windows-suite tests/test_zip.py tests/test_local_paths.py tests/test_local.py tests/test_library.py
+            suite: &windows-suite >-
+              tests/test_zip.py tests/test_local_paths.py tests/test_local.py
+              tests/test_library.py tests/test_transfers.py tests/test_remote.py
             channel: --chromium-channel chrome
           - os: windows-latest
             check: windows-edge-paths
@@ -38,4 +40,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v8.3.2
       - name: Run browser suite
-        run: uv run --with-requirements requirements-dev.txt pytest ${{ matrix.suite }} ${{ matrix.channel }} -q ${{ inputs.deployed && '--deployed' || '' }}
+        # Identify a stalled browser call before the job timeout kills its logs.
+        run: >-
+          uv run --with-requirements requirements-dev.txt pytest
+          ${{ matrix.suite }} ${{ matrix.channel }} ${{ inputs.deployed && '--deployed' || '' }}
+          -v --durations=10 -o faulthandler_timeout=120 -o faulthandler_exit_on_timeout=true

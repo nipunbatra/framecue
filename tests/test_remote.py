@@ -99,12 +99,18 @@ def test_duplicate_remote_link_updates_buffer_preference(app):
 def test_drop_direct_video_url(app):
     app.route(REMOTE_URL, fulfill_demo)
     app.evaluate("""url => {
+        window.pendingDrop = addFiles([], [{isDirectory:true, name:'old', createReader:()=>({
+            readEntries(done){ window.finishDrop = () => done([]); }
+        })}]);
         const dt = new DataTransfer();
         dt.setData('text/uri-list', url);
         document.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
     }""", REMOTE_URL)
+    assert app.evaluate("!localRead.busy")
+    app.evaluate("finishDrop(); pendingDrop")
     app.wait_for_function("items.length === 1 && items[0].type === 'remote'")
     app.wait_for_function("video.currentTime > 0.2", timeout=10_000)
+    assert not app.is_visible("#playNotice")
 
 
 def test_switched_source_ignores_late_progress_and_completion(app):

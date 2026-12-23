@@ -38,6 +38,17 @@
 <!-- Generated from changelog.md by scripts/changelog.py -->
 <h1>FrameCue changelog</h1>
 <p>Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 group changes by day from the Git history.</p>
+<section id="v2026.12.23">
+  <div><a href="#v2026.12.23">v2026.12.23</a>
+    <time datetime="2026-12-23">23 December 2026</time></div>
+  <div><h2>Reliable imports and shared stream handling</h2><ul>
+    <li>A damaged ZIP directory no longer blocks other files in the same selection. Reopening a ZIP refreshes its recordings and attachments. Same-named ZIPs selected together keep separate library entries.</li>
+    <li>Folder drops preserve relative paths, recover direct files when entry reads fail and stop scheduling batches when a newer selection takes over.</li>
+    <li>Local imports, Drive listings, media downloads and attachment reads share cancellation logic. Late results and errors cannot replace a newer selection.</li>
+    <li>Downloads and Deflate streams share byte limits and progress reporting. The browser builds the playback blob without retaining a JavaScript array of every chunk. FrameCue rejects excess bytes as they arrive and checks local ZIP and ZIP64 sizes against the directory when the writer supplies them.</li>
+    <li>Browser tests cover conflicting archive headers, interrupted folder reads, stalled downloads and thousands of small chunks. The Windows Chrome and Edge suites now include transfer and remote playback tests.</li>
+  </ul></div>
+</section>
 <section id="v2026.12.22">
   <div><a href="#v2026.12.22">v2026.12.22</a>
     <time datetime="2026-12-22">22 December 2026</time></div>

@@ -1,11 +1,10 @@
 """Private Google Drive OAuth, keyless browser, menu, and raw-download behavior."""
 
 import json
-import pathlib
 import re
 from urllib.parse import parse_qs, urlparse
 
-from conftest import FAKE_GOOGLE, REPO, fulfill_demo
+from conftest import FAKE_GOOGLE, REPO, download_player, fulfill_demo
 
 
 CLIENT_ID = "123456789012-abcdefghijklmnopqrstuvwxyz.apps.googleusercontent.com"
@@ -285,13 +284,8 @@ def test_file_protocol_explains_google_origin_requirement(page):
     assert page.locator("#driveClientId").count() == 0
 
 
-def test_download_raw_html_from_menu(app):
-    app.click("#menuToggle")
-    with app.expect_download() as info:
-        app.click("#downloadHtml")
-    download = info.value
-    assert download.suggested_filename == "framecue.html"
-    html = pathlib.Path(download.path()).read_text()
+def test_download_raw_html_from_menu(app, tmp_path):
+    html = download_player(app, tmp_path / "framecue.html")
     assert "<!DOCTYPE html>" in html
     assert 'id="dirInput"' in html
     assert re.search(r"AI" + r"za[0-9A-Za-z_-]{30,}", html) is None

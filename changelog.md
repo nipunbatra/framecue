@@ -2,6 +2,14 @@
 
 Versions use the release date in YYYY.MM.DD format. Entries before v2026.12.21 group changes by day from the Git history.
 
+## v2026.12.23 — Reliable imports and shared stream handling
+
+- A damaged ZIP directory no longer blocks other files in the same selection. Reopening a ZIP refreshes its recordings and attachments. Same-named ZIPs selected together keep separate library entries.
+- Folder drops preserve relative paths, recover direct files when entry reads fail and stop scheduling batches when a newer selection takes over.
+- Local imports, Drive listings, media downloads and attachment reads share cancellation logic. Late results and errors cannot replace a newer selection.
+- Downloads and Deflate streams share byte limits and progress reporting. The browser builds the playback blob without retaining a JavaScript array of every chunk. FrameCue rejects excess bytes as they arrive and checks local ZIP and ZIP64 sizes against the directory when the writer supplies them.
+- Browser tests cover conflicting archive headers, interrupted folder reads, stalled downloads and thousands of small chunks. The Windows Chrome and Edge suites now include transfer and remote playback tests.
+
 ## v2026.12.22 — ZIP playback and long local paths
 
 - Pick files and drag and drop now open local ZIP and ZIP64 archives without extraction. Recordings and attachments match by path inside the archive, so long internal paths do not need Windows filenames.

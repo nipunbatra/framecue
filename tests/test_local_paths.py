@@ -6,7 +6,7 @@ from shutil import copyfile
 
 import pytest
 
-from conftest import REPO, SITE, add_files, demo_file
+from conftest import REPO, SITE, add_files, demo_file, load_modules
 
 
 # Keep every component within 255 bytes. The combined relative path, not
@@ -157,7 +157,7 @@ def test_shared_prefix_in_dropped_entries(app, vary):
             ]);
         });
         const files = [];
-        await readEntries([folder('Series.2025.Archive', roots)], files);
+        await localFiles.readEntries([folder('Series.2025.Archive', roots)], files);
         addFiles(files);
     }""", [vary, STEM])
     assert app.locator("#list .item").count() == 3  # original demo plus the two copies
@@ -266,3 +266,99 @@ def test_at_path_length_boundary(app, tmp_path, length):
     files = write_recording(folder, stem)
     assert len(str(files[0])) == length
     play_or_recover(app, "fileInput", folder, files, tmp_path)
+
+
+def test_partial_drop_recovers_only_missing_direct_files(app, tmp_path):
+    app.set_input_files("#fileInput", list(write_recording(tmp_path, "Part.02.05")))
+    assert_playing(app, "Part.02.05")
+    app.evaluate("""() => {
+        const sub = new File(['0 --> 35\\nUpdated'], 'Part.02.05.vtt');
+        const meta = new File(['{"Topic":"Updated"}'], 'Part.02.05.json');
+        const event = new Event('drop');
+        event.dataTransfer = {
+            items:[sub, meta].map((file, i) => ({kind:'file', webkitGetAsEntry:()=>({
+                name:file.name, isFile:true, file:(ok, fail)=>i ? fail() : ok(file)
+            })})),
+            files:[sub, meta]
+        };
+        document.dispatchEvent(event);
+        event.dataTransfer.files = [];
+    }""")
+    app.wait_for_function("subsEl.textContent === 'Updated'")
+    assert app.evaluate("currentItem().meta.name") == "Part.02.05.json"
+    assert_playing(app, "Part.02.05", "Updated")
+
+
+def test_slow_folder_drop_cannot_replace_a_newer_selection(app, tmp_path):
+    app.evaluate("""() => {
+        const event = new Event('drop');
+        const folder = {name:'Archive', isDirectory:true, createReader:()=>({
+            readEntries(done){
+                if (window.finishDrop) return done([]);
+                window.finishDrop = () => done([{
+                    name:'Part.02.05.txt', isFile:true,
+                    file(ok){ok(new File(['Stale'], 'Part.02.05.txt'))}
+                }]);
+            }
+        })};
+        event.dataTransfer = {items:[{webkitGetAsEntry:()=>folder}], files:[]};
+        document.dispatchEvent(event);
+    }""")
+    app.set_input_files("#fileInput", list(write_recording(tmp_path, "Part.02.05")))
+    assert_playing(app, "Part.02.05")
+    app.evaluate("finishDrop()")
+    assert app.evaluate("currentItem().meta.name") == "Part.02.05.JSON"
+
+
+@pytest.mark.parametrize("placeholder", [True, False])
+def test_direct_file_in_mixed_drop_survives_missing_folder_placeholder(page, placeholder):
+    load_modules(page, "local-files")
+    assert page.evaluate("""placeholder => {
+        const folder = {isDirectory:true, name:'Talks'};
+        const file = new File(['attached'], 'lesson.txt');
+        const drop = localFiles.captureDrop({
+            items:[{kind:'string'}, {webkitGetAsEntry:()=>folder},
+                   {webkitGetAsEntry:()=>({isFile:true, name:file.name}), getAsFile:()=>null}],
+            files:placeholder ? [new File([],folder.name), file] : [file]
+        });
+        return [drop.entries.length, drop.entries[0] === folder, drop.files[0] === file];
+    }""", placeholder) == [1, True, True]
+
+
+def test_restricted_folder_entries_do_not_flatten_or_block_siblings(page):
+    load_modules(page, "local-files")
+    assert page.evaluate("""async () => {
+        const broken = () => { throw Error('Unavailable'); };
+        const file = Object.freeze(new File(['ok'], 'clip.txt', {type:'text/plain', lastModified:42}));
+        const out = [];
+        await localFiles.readEntries([
+            {isFile:true, file:broken}, {isDirectory:true, createReader:broken},
+            {isDirectory:true, createReader:()=>({readEntries:broken})},
+            {isDirectory:true, name:'Day 1', createReader(){
+                const rows = [{isFile:true, name:file.name, file:ok=>ok(file)}];
+                return {readEntries:ok=>ok(rows.splice(0))};
+            }}
+        ], out);
+        const [copy] = out;
+        return [out.length, copy.webkitRelativePath, copy.type, copy.lastModified, await copy.text()];
+    }""") == [1, "Day 1/clip.txt", "text/plain", 42, "ok"]
+
+
+def test_abort_stops_scheduling_later_folder_batches(page):
+    load_modules(page, "local-files")
+    error, started, imported = page.evaluate("""async () => {
+        const controller = new AbortController(), out = [];
+        let started = 0;
+        const entries = Array.from({length:1000}, (_, i) => ({
+            isFile:true, name:i+'.mp3', file(ok){
+                started++;
+                queueMicrotask(() => {
+                    controller.abort();
+                    ok(new File([], this.name));
+                });
+            }
+        }));
+        const error = await localFiles.readEntries(entries, out, '', controller.signal).catch(e=>e.name);
+        return [error, started, out.length];
+    }""")
+    assert error == "AbortError" and 0 < started <= 16 and imported == 0

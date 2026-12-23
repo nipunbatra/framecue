@@ -44,9 +44,11 @@ Choose **Pick files** and select the downloaded ZIP, or drop the ZIP onto the pl
 
 On Windows, only the ZIP itself needs a path the browser can read. If necessary, save it directly in Downloads. The paths inside it can exceed 260 characters.
 
+Select same-named ZIPs together to keep both. The library labels them `course.zip`, `course.zip (2)` and so on in selection order. Opening `course.zip` again refreshes the first copy and removes recordings and attachments that disappeared from it. If FrameCue cannot read a ZIP directory, it keeps the previous copy and imports other readable files in the selection.
+
 - FrameCue reads the directory first and opens only the selected recording and its attachments. For large videos, use **Store** when making the ZIP. Stored media is seekable directly in the archive. For files over 8 MiB the player skips the full checksum scan so playback can start immediately.
 - **Deflate** recordings decompress into a temporary browser blob before playback. The limit is 1 GiB per decompressed recording. Switching recordings cancels the previous read. Each attachment is limited to 8 MiB.
-- Use a single unencrypted ZIP or ZIP64 archive with UTF-8 names, up to 10,000 entries and an 8 MiB directory. Extract encrypted, split or unsupported archives locally. ZIPs inside ZIPs stay unopened.
+- Each ZIP or ZIP64 archive can have up to 10,000 entries and an 8 MiB directory. Select up to 10,000 supported files across ZIPs at once. Use UTF-8 names. Extract encrypted, split or unsupported archives locally. ZIPs inside ZIPs stay unopened.
 
 ### Local audio and video
 
@@ -206,7 +208,7 @@ uv run --with-requirements requirements-dev.txt pytest tests/ -q --live   # + re
 
 For WebKit, first run `uv run --with-requirements requirements-dev.txt playwright install webkit`. The full media suite needs a browser and system with the demo codecs installed. The optional live YouTube test uses Google Chrome.
 
-Run `uv run --with-requirements requirements-dev.txt pytest tests/test_local_paths.py tests/test_zip.py -q` to check local files, folders and archives. The tests create temporary recordings from the bundled demo, including a stored ZIP over 260 MiB. Windows CI runs ZIP, path, playback and library tests separately in Chrome and Edge alongside the full Linux suite. To require a specific browser, add `--chromium-channel chrome` or `--chromium-channel msedge`.
+Run `uv run --with-requirements requirements-dev.txt pytest tests/test_local_paths.py tests/test_zip.py -q` to check local files, folders and archives. The tests create temporary recordings from the bundled demo, including a stored ZIP over 260 MiB. Windows CI runs ZIP, path, playback, library, transfer and remote media tests separately in Chrome and Edge alongside the full Linux suite. To require a specific browser, add `--chromium-channel chrome` or `--chromium-channel msedge`.
 
 After Pages deploys, run `uv run --with-requirements requirements-dev.txt pytest tests/test_release.py -q --deployed` from the deployed revision. It compares the published HTML and Markdown files byte for byte, plays local audio at phone width and seeks through the hosted demo. Use `pytest tests/ -q --deployed` in the same environment to exercise all HTTP tests and long-path imports against Pages. Isolated scripts and standalone file checks still run from the checkout. To repeat the Linux and Windows jobs against Pages, run `gh workflow run test.yml --ref main -f deployed=true` after the deployment finishes.
 
@@ -220,12 +222,13 @@ Edit `app.html` directly. The named script blocks run in order and the file need
 | --- | --- |
 | `media-library` | Recognize file formats, parse links, match attachments and merge recordings. Preserve the current record by object identity across sorting. |
 | `sidecars` | Parse and index captions, format time and metadata, and manage independent file reads. Only the latest read for a given attachment may update the display. |
-| `transfers` | Own the request lifecycle, inactivity timer, shared response reader, byte limits and cancellation. |
+| `transfers` | Manage cancellable tasks and network timeouts. Count bytes, enforce limits and report progress for downloads and Deflate streams. |
 | `zip-files` | Index local ZIP and ZIP64 directories, check entry bounds and read selected files on demand. |
+| `local-files` | Capture dropped files, walk folders in batches and collect complete ZIP directories alongside loose files. |
 | `drive-files` | Validate Drive rows, follow bounded pagination and construct authenticated requests from file IDs. |
 | `player` | Own UI state, sign-in, playback, streaming fallback and the visible controls. |
 
-Keep all blocks except `player` independent of the UI. The parser and transfer tests run their exact contents in a blank browser page. Each folder listing and each media download has its own cancellation signal. Check it before changing the UI after an asynchronous operation. Only the Drive module constructs bearer headers.
+Keep all blocks except `player` independent of the UI. The module tests run their exact contents in a blank browser page. Give each independent operation its own `transfers.task()`. Call `run(read, apply, fail)` with an asynchronous reader that accepts the cancellation signal and synchronous callbacks that update the UI. Starting a new read cancels its predecessor and ignores late results and errors. Only the Drive module constructs bearer headers.
 
 Use native playback events for clock updates and paused seeks. Only active captions during playback need animation frames. The YouTube iframe lacks a time-update event, so a visible overlay also checks for seeks every 250 ms when the frame loop is off.
 

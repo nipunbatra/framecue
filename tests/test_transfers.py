@@ -2,7 +2,7 @@
 
 import pytest
 
-from conftest import load_modules
+from conftest import download_player, load_modules
 
 
 @pytest.fixture
@@ -35,6 +35,9 @@ def test_stalled_media_aborts_and_reports_timeout(transport, stall):
 @pytest.mark.parametrize("body,headers,status,message", [
     ("", {}, 200, "file is empty"),
     ("a", {"Content-Length": "3"}, 200, "incomplete (1 of 3 bytes)"),
+    ("a", {"Content-Length": "0"}, 200, "declared size"),
+    ("a", {"Content-Length": "-1"}, 200, "invalid file size"),
+    ("a", {"Content-Length": "0", "Content-Range": "bytes 0-0/1"}, 206, "inconsistent"),
     ("ab", {"Content-Type": "text/html"}, 200, "media data"),
     ("{}", {"Content-Type": "application/json"}, 200, "media data"),
     ("ab", {"Content-Range": "bytes 0-1/10"}, 206, "only part"),
@@ -50,12 +53,12 @@ def test_incomplete_or_non_media_payload_is_rejected(transport, body, headers, s
     assert message in result
 
 
-def test_html_download_never_clears_playback_status(app):
-    app.clock.install()
-    with app.expect_download():
-        app.evaluate("downloadRawHtml()")
+def test_html_download_never_clears_playback_status(app, tmp_path):
+    # Exercise native saving on a real clock, including expiry of its UI notice.
     app.evaluate("setLoadStatus('Playback failed', null, 'error')")
-    app.clock.fast_forward(2_000)
+    download_player(app, tmp_path / "framecue.html")
+    assert app.text_content("#playNotice") == "Raw HTML downloaded."
+    app.locator("#playNotice").wait_for(state="hidden", timeout=5000)
     assert app.is_visible("#loadStatus")
     assert app.inner_text("#loadText") == "Playback failed"
 
@@ -95,10 +98,12 @@ def test_size_limit_aborts_without_a_large_allocation(transport, mode):
             const response = {ok:true, headers:new Headers()};
             if (mode === 'advertised') response.headers.set('content-length', limit + 1);
             if (mode === 'stream'){
-                const sizes = [limit - 1, 2];
-                response.body = {getReader:() => ({
-                    read:async () => sizes.length ? {value:{byteLength:sizes.shift()}} : {done:true}
-                })};
+                response.body = new ReadableStream({start(controller){
+                    controller.enqueue(new Uint8Array([1,2]));
+                    // Reject the next chunk before trying to store its bytes.
+                    controller.enqueue({byteLength:limit - 1});
+                    controller.close();
+                }});
             }
             if (mode === 'blob') response.blob = async () => ({size:limit + 1});
             return response;
@@ -121,18 +126,58 @@ def test_complete_range_or_decoded_body_is_usable(transport, status, headers):
     }""", [status, headers]) == "ab"
 
 
-def test_cancelled_job_cannot_finish_new_job_or_start_another_request(transport):
-    assert transport.evaluate("""async () => {
-        const job = transfers.task();
-        const stale = job.start(), current = job.start();
-        job.finish(stale);
+@pytest.mark.parametrize("reject", [True, False])
+def test_cancelled_job_cannot_finish_new_job_or_start_another_request(transport, reject):
+    assert transport.evaluate("""async reject => {
+        const job = transfers.task(), events = [];
+        let stale, current, finishOld, finishNew, fetched = false;
+        const record = value => events.push(value);
+        const old = job.run(signal => new Promise((ok, fail) => {
+            stale = signal;
+            finishOld = reject ? fail : ok;
+        }), record, record);
+        const next = job.run(signal => new Promise(ok => {
+            current = signal;
+            finishNew = ok;
+        }), record, record);
+        finishOld('obsolete');
+        await old;
         const busy = job.busy;
-        let fetched = false;
         window.fetch = async () => { fetched = true; return new Response('ab'); };
         const failure = await transfers.buffer('media', {signal:stale}).catch(e => e.name);
-        job.finish(current);
-        return [failure, fetched, busy, current.aborted, job.busy];
-    }""") == ["AbortError", False, True, False, False]
+        finishNew('latest');
+        await next;
+        return [failure, fetched, busy, current.aborted, job.busy, events];
+    }""", reject) == ["AbortError", False, True, False, False, ["latest"]]
+
+
+def test_abort_listener_can_start_a_newer_operation(transport):
+    assert transport.evaluate("""async () => {
+        const job = transfers.task(), events = [];
+        const record = value => events.push(value);
+        let nested;
+        const run = value => job.run(() => {record('start '+value); return value}, record, record);
+        const old = job.run(signal => {
+            signal.onabort = () => { nested = run('nested'); };
+            return 'old';
+        }, record, record);
+        const middle = run('middle');
+        await Promise.all([old, middle, nested]);
+        return [events, job.busy];
+    }""") == [["start nested", "nested"], False]
+
+
+def test_cancellation_and_retry_after_synchronous_failure(transport):
+    assert transport.evaluate("""async () => {
+        const job = transfers.task(), events = [];
+        const record = value => events.push(value);
+        await job.run(() => { throw Error('failed'); }, record, err => record(err.message));
+        const pending = job.run(() => 'stale', record, record);
+        job.cancel();
+        await pending;
+        await job.run(() => 'ok', record, record);
+        return [events, job.busy];
+    }""") == [["failed", "ok"], False]
 
 
 def test_slow_drive_listing_keeps_making_progress(transport):
@@ -185,3 +230,57 @@ def test_drive_query_escapes_folder_and_deduplicates_across_pages(transport):
     assert query == "'folder\\\\part\\'quoted' in parents and trashed=false"
     assert len(files) == 1 and files[0]["audio"]
     assert "mediaUrl" not in files[0]
+
+
+def test_surplus_response_bytes_stop_at_declared_size(transport):
+    error, counts = transport.evaluate("""async () => {
+        const counts = [];
+        window.fetch = async () => new Response(new ReadableStream({start(controller){
+            for (let i=0; i<6; i++) controller.enqueue(new Uint8Array([i]));
+            controller.close();
+        }}), {headers:{'Content-Length':'2'}});
+        const error = await transfers.buffer('media', {onProgress:n => counts.push(n)})
+            .then(() => 'unexpected success', e => e.message);
+        return [error, counts];
+    }""")
+    assert "declared" in error
+    assert counts == [1, 2]
+
+
+def test_cancel_propagates_to_stalled_reader(transport):
+    # The response body may stop producing chunks even if fetch has returned.
+    result = transport.evaluate("""async () => {
+        let cancelled = false, finish;
+        const controller = new AbortController();
+        window.fetch = async () => new Response(new ReadableStream({
+            start(c){ c.enqueue(new Uint8Array([1])); finish = () => c.close(); },
+            cancel(){ cancelled = true; }
+        }));
+        const read = transfers.buffer('media', {
+            signal:controller.signal, onProgress:() => controller.abort()
+        }).then(()=>'unexpected success', e=>e.name);
+        const outcome = await Promise.race([read, new Promise(ok=>setTimeout(()=>ok('stalled'),1000))]);
+        if (!cancelled) finish();
+        return [outcome, cancelled];
+    }""")
+    assert result == ["AbortError", True]
+
+
+def test_many_small_chunks_preserve_bytes_type_and_total(transport):
+    result = transport.evaluate("""async () => {
+        const bytes = 4096;
+        let seen = 0, count = 0;
+        window.fetch = async () => new Response(new ReadableStream({
+            pull(controller){
+                if (count === bytes) return controller.close();
+                controller.enqueue(Uint8Array.of(count++));
+            }
+        }), {headers:{'Content-Length':String(bytes),'Content-Type':'audio/mpeg'}});
+        const blob = await transfers.buffer('media', {onProgress:(n,total)=>{
+            if (total !== bytes || n <= seen) throw Error('invalid progress');
+            seen = n;
+        }});
+        const values = new Uint8Array(await blob.arrayBuffer());
+        return [blob.type, blob.size, seen, values.every((x,i)=>x===i%256)];
+    }""")
+    assert result == ["audio/mpeg", 4096, 4096, True]
